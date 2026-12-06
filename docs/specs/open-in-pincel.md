@@ -104,18 +104,18 @@ Terms used below:
 
 | AC    | Test | Status | Commit |
 | ----- | ---- | ------ | ------ |
-| AC-01 |      | open   |        |
-| AC-02 |      | open   |        |
-| AC-03 |      | open   |        |
-| AC-04 |      | open   |        |
-| AC-05 |      | open   |        |
-| AC-06 |      | open   |        |
+| AC-01 | `the_list_holds_every_sprite_file_sorted_by_path`, `links_to_files_are_listed_and_links_to_folders_are_not_followed` (crates/amigo_editor/src/sprites.rs); `the_sprites_panel_lists_files_refreshes_and_opens_one` (crates/amigo_editor/src/egui_ui.rs); `the_editor_lists_the_extensions_the_sprite_loader_reads` (crates/amigo_engine/src/engine.rs) | built |  |
+| AC-02 | `a_missing_or_empty_folder_lists_nothing` (crates/amigo_editor/src/sprites.rs); `the_sprites_panel_lists_files_refreshes_and_opens_one` (crates/amigo_editor/src/egui_ui.rs) | built |  |
+| AC-03 | `a_refresh_shows_added_renamed_and_deleted_files` (crates/amigo_editor/src/sprites.rs); `the_sprites_panel_lists_files_refreshes_and_opens_one`, `a_dropped_file_refreshes_the_list_even_when_not_imported` (crates/amigo_editor/src/egui_ui.rs); `opening_the_editor_reads_the_sprites_folder` (crates/amigo_engine/src/engine.rs); after a failed open: AC-10 tests | built |  |
+| AC-04 | `launch_passes_the_file_and_does_not_wait` (crates/amigo_editor/src/pincel.rs, Unix); `opening_starts_pincel_with_the_absolute_file_and_says_so` (Unix), `opening_without_pincel_says_so` (crates/amigo_editor/src/sprites.rs); `the_sprites_panel_lists_files_refreshes_and_opens_one` (crates/amigo_editor/src/egui_ui.rs) | built |  |
+| AC-05 | `the_tileset_name_finds_its_file_by_extension_order`, `opening_starts_pincel_with_the_absolute_file_and_says_so` (crates/amigo_editor/src/sprites.rs); `the_tileset_action_is_disabled_without_a_name_and_opens_the_file` (crates/amigo_editor/src/egui_ui.rs) | built |  |
+| AC-06 | `an_empty_tileset_name_has_no_file` (crates/amigo_editor/src/sprites.rs); `the_tileset_action_is_disabled_without_a_name_and_opens_the_file` (crates/amigo_editor/src/egui_ui.rs) | built |  |
 | AC-07 | `the_configured_path_wins_over_path`, `path_is_searched_in_order_and_directories_are_skipped`, `windows_looks_for_pincel_exe_on_path`, `path_comes_before_the_install_locations`, `install_locations_follow_the_platform_order`, `unknown_folders_drop_their_locations`, `an_installed_pincel_is_found` (crates/amigo_editor/src/pincel.rs) | built |  |
 | AC-08 | `a_configured_path_that_names_no_program_stops_the_search`, `a_configured_app_bundle_stands_for_its_program` (crates/amigo_editor/src/pincel.rs) | built |  |
 | AC-09 | `nothing_found_names_the_homepage_and_the_setting` (crates/amigo_editor/src/pincel.rs) | built |  |
-| AC-10 |      | open   |        |
-| AC-11 | `a_program_that_cannot_start_reports_the_reason` (crates/amigo_editor/src/pincel.rs, Unix) | built |  |
-| AC-12 |      | open   |        |
+| AC-10 | `a_vanished_file_is_reported_and_the_list_read_again`, `a_tileset_name_that_matches_nothing_or_leaves_the_folder_is_not_found` (crates/amigo_editor/src/sprites.rs) | built |  |
+| AC-11 | `a_program_that_cannot_start_reports_the_reason` (crates/amigo_editor/src/pincel.rs, Unix); `a_pincel_that_cannot_start_is_reported` (crates/amigo_editor/src/sprites.rs, Unix) | built |  |
+| AC-12 | `a_folder_that_cannot_be_read_is_reported`, `an_unreadable_subfolder_is_reported_and_the_rest_listed` (Unix; as root only the listing is checked) (crates/amigo_editor/src/sprites.rs) | built |  |
 | AC-13 |      | open   |        |
 | AC-14 |      | open   |        |
 
@@ -123,3 +123,8 @@ Terms used below:
 
 - 2026-12-06: A Sprites panel listing the sprites folder plus an action at the tileset field, instead of only the tileset field — the user chose it; the editor had no sprite selection otherwise.
 - 2026-12-06: Pincel is found automatically with an `amigo.toml` override, not via the OS default program — the default for `.aseprite` may be Aseprite.
+- 2026-12-06 (build): The Sprites panel is a collapsible section of the Properties panel, and the tileset action a button "Open tileset in Pincel" under the field — the editor has one side panel for level-related controls, and a second side panel would crowd the view.
+- 2026-12-06 (build): The editor keeps its own copy of the loader's extension list instead of depending on `amigo_assets`; `the_editor_lists_the_extensions_the_sprite_loader_reads` in `amigo_engine` fails if the two drift apart.
+- 2026-12-06 (build): A thread waits for the started Pincel so it does not linger as a zombie process; the game does not wait for it.
+- 2026-12-06 (build): The process, launch and permission tests run on Unix only (they need a shell script as Pincel stand-in); the search order is tested for all three platforms on every runner.
+- 2026-12-06 (build): The egui UI tests were written together with the panel, so their red run was a missing function; the logic under them (`sprites.rs`) had a red run against stubs.
