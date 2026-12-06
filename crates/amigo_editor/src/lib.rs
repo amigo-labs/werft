@@ -6,6 +6,7 @@ pub mod play_state;
 pub mod playtest;
 pub mod plugin;
 pub mod session;
+pub mod sprites;
 pub mod tidal_playground;
 pub mod ui;
 pub mod visual_script;

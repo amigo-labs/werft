@@ -220,6 +220,8 @@ fn draw_properties_panel(
                 ui.separator();
                 tileset_field(ui, session);
                 ui.separator();
+                sprites_section(ui, session);
+                ui.separator();
 
                 // Layer that painting goes to
                 ui.label("Layer:");
@@ -351,6 +353,50 @@ fn tileset_field(ui: &mut egui::Ui, session: &mut EditorSession) {
         // The level changed underneath (undo, load): show what it has.
         session.ui.tileset = Some(current);
     }
+    let has_name = !session.tileset_name().is_empty();
+    if ui
+        .add_enabled(has_name, egui::Button::new("Open tileset in Pincel"))
+        .clicked()
+    {
+        session.open_tileset_in_pincel();
+    }
+}
+
+/// The Sprites panel: the game's sprite files, each with "Open in Pincel"
+/// (docs/specs/open-in-pincel.md).
+fn sprites_section(ui: &mut egui::Ui, session: &mut EditorSession) {
+    egui::CollapsingHeader::new("Sprites")
+        .default_open(true)
+        .show(ui, |ui| {
+            if ui.button("Refresh").clicked() {
+                session.refresh_sprites();
+            }
+            if session.ui.sprites.is_empty() {
+                ui.label(format!("No sprites in {}", session.sprites_dir_name()));
+                return;
+            }
+            let mut open = None;
+            egui::ScrollArea::vertical()
+                .id_salt("editor_sprites")
+                .max_height(240.0)
+                .show(ui, |ui| {
+                    for file in &session.ui.sprites {
+                        ui.horizontal(|ui| {
+                            if ui
+                                .small_button("Open in Pincel")
+                                .on_hover_text(format!("Open {} in Pincel", file.label))
+                                .clicked()
+                            {
+                                open = Some(file.label.clone());
+                            }
+                            ui.label(&file.label);
+                        });
+                    }
+                });
+            if let Some(label) = open {
+                session.open_sprite_in_pincel(&label);
+            }
+        });
 }
 
 /// Type, position and properties of the selected entity, or the size of a
@@ -780,12 +826,18 @@ fn draw_dialogs(ctx: &egui::Context, session: &mut EditorSession) -> Option<Edit
 /// into `assets/sprites/`, where hot reload picks them up.
 fn import_dropped_files(ctx: &egui::Context, session: &mut EditorSession) {
     let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+    if dropped.is_empty() {
+        return;
+    }
     for file in dropped {
         match session.import_sprite(file.path()) {
             Ok(to) => session.status = Some(format!("Imported {}", to.display())),
             Err(e) => session.status = Some(e),
         }
     }
+    // The Sprites panel shows what was imported (or why the folder could
+    // not be read).
+    session.refresh_sprites();
 }
 
 fn draw_status_bar(ui: &mut egui::Ui, session: &EditorSession) {
@@ -918,6 +970,186 @@ mod tests {
         assert_eq!(
             selected_swatch_stroke(&visuals),
             egui::Stroke::new(2.0, egui::Color32::GREEN)
+        );
+    }
+
+    /// One headless frame of `draw`, returning every node with a label:
+    /// its role, label, whether it is disabled, and its id.
+    fn frame(
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        dropped: Vec<egui::DroppedFileHandle>,
+        draw: impl FnMut(&mut egui::Ui),
+    ) -> Vec<(accesskit::Role, String, bool, accesskit::NodeId)> {
+        let input = egui::RawInput {
+            events,
+            dropped_files: dropped,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, draw);
+        output.textures_delta.clear();
+        let update = output
+            .platform_output
+            .accesskit_update
+            .expect("accesskit is enabled");
+        update
+            .nodes
+            .iter()
+            .filter_map(|(id, node)| {
+                // Plain text carries its words as the value, widgets as
+                // the label.
+                let label = node.label().or(node.value())?.to_string();
+                Some((node.role(), label, node.is_disabled(), *id))
+            })
+            .collect()
+    }
+
+    /// A file dropped on the window, as the native integration hands it over.
+    #[derive(Debug)]
+    struct DroppedPath(std::path::PathBuf);
+
+    impl egui::DroppedFile for DroppedPath {
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            std::fs::read(&self.0).map_err(|e| e.to_string())
+        }
+    }
+
+    fn sprite_session(root: &std::path::Path) -> EditorSession {
+        let levels = root.join("assets").join("levels");
+        let mut s = EditorSession::new(AmigoLevel::new("t", 2, 2, 16), levels.join("t.amigo"));
+        s.pincel_search = crate::pincel::PincelSearch {
+            platform: crate::pincel::Platform::Linux,
+            path: Vec::new(),
+            home: None,
+            local_app_data: None,
+            program_files: None,
+        };
+        s
+    }
+
+    fn sprite_root(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("amigo_egui_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("assets").join("sprites").join("meer")).unwrap();
+        dir
+    }
+
+    fn labelled<'a>(
+        nodes: &'a [(accesskit::Role, String, bool, accesskit::NodeId)],
+        label: &str,
+    ) -> Vec<&'a (accesskit::Role, String, bool, accesskit::NodeId)> {
+        nodes.iter().filter(|n| n.1 == label).collect()
+    }
+
+    // AC-01, AC-02, AC-03, AC-04
+    #[test]
+    fn the_sprites_panel_lists_files_refreshes_and_opens_one() {
+        let root = sprite_root("panel");
+        let sprites = root.join("assets").join("sprites");
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut s = sprite_session(&root);
+        s.refresh_sprites();
+
+        let nodes = frame(&ctx, Vec::new(), Vec::new(), |ui| {
+            sprites_section(ui, &mut s)
+        });
+        let hint = format!("No sprites in {}", s.sprites_dir_name());
+        assert!(
+            !labelled(&nodes, &hint).is_empty(),
+            "empty folder shows the hint"
+        );
+
+        std::fs::write(sprites.join("zebra.png"), b"").unwrap();
+        std::fs::write(sprites.join("meer").join("wache.aseprite"), b"").unwrap();
+        let refresh = labelled(&nodes, "Refresh")[0].3;
+        frame(&ctx, click(refresh), Vec::new(), |ui| {
+            sprites_section(ui, &mut s)
+        });
+        let nodes = frame(&ctx, Vec::new(), Vec::new(), |ui| {
+            sprites_section(ui, &mut s)
+        });
+        assert!(labelled(&nodes, &hint).is_empty());
+        let mut shown: Vec<&str> = nodes
+            .iter()
+            .filter(|n| n.0 == accesskit::Role::Label)
+            .map(|n| n.1.as_str())
+            .filter(|l| l.ends_with(".png") || l.ends_with(".aseprite"))
+            .collect();
+        // The tree is not in screen order; the panel draws the list in its
+        // (sorted) order.
+        shown.sort_unstable();
+        assert_eq!(shown, ["meer/wache.aseprite", "zebra.png"]);
+        let order: Vec<&str> = s.ui.sprites.iter().map(|f| f.label.as_str()).collect();
+        assert_eq!(order, ["meer/wache.aseprite", "zebra.png"]);
+
+        // One "Open in Pincel" per file; without Pincel installed the status
+        // says so.
+        let opens = labelled(&nodes, "Open in Pincel");
+        assert_eq!(opens.len(), 2);
+        let open = opens[0].3;
+        frame(&ctx, click(open), Vec::new(), |ui| {
+            sprites_section(ui, &mut s)
+        });
+        assert_eq!(
+            s.status.as_deref(),
+            Some(crate::pincel::PincelError::NotFound.to_string().as_str())
+        );
+    }
+
+    // AC-03
+    #[test]
+    fn a_dropped_file_refreshes_the_list_even_when_not_imported() {
+        let root = sprite_root("drop");
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut s = sprite_session(&root);
+        s.refresh_sprites();
+        assert!(s.ui.sprites.is_empty());
+        // Another program wrote a sprite; a rejected drop still reads again.
+        std::fs::write(root.join("assets").join("sprites").join("new.png"), b"").unwrap();
+        let notes = root.join("notes.txt");
+        std::fs::write(&notes, b"x").unwrap();
+        let dropped: Vec<egui::DroppedFileHandle> = vec![std::sync::Arc::new(DroppedPath(notes))];
+        frame(&ctx, Vec::new(), dropped, |ui| {
+            import_dropped_files(&ui.ctx().clone(), &mut s)
+        });
+        let labels: Vec<&str> = s.ui.sprites.iter().map(|f| f.label.as_str()).collect();
+        assert_eq!(labels, ["new.png"]);
+        assert!(s.status.as_deref().unwrap().contains("not a sprite"));
+    }
+
+    // AC-05, AC-06
+    #[test]
+    fn the_tileset_action_is_disabled_without_a_name_and_opens_the_file() {
+        let root = sprite_root("tileset");
+        std::fs::write(root.join("assets").join("sprites").join("tiles.png"), b"").unwrap();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut s = sprite_session(&root);
+
+        let nodes = frame(&ctx, Vec::new(), Vec::new(), |ui| tileset_field(ui, &mut s));
+        let button = labelled(&nodes, "Open tileset in Pincel");
+        assert_eq!(button.len(), 1);
+        assert!(button[0].2, "disabled without a tileset name");
+
+        s.level
+            .metadata
+            .insert("tileset".to_string(), "tiles".to_string());
+        let nodes = frame(&ctx, Vec::new(), Vec::new(), |ui| tileset_field(ui, &mut s));
+        let button = labelled(&nodes, "Open tileset in Pincel")[0];
+        assert!(!button.2, "enabled with a tileset name");
+        frame(&ctx, click(button.3), Vec::new(), |ui| {
+            tileset_field(ui, &mut s)
+        });
+        assert_eq!(
+            s.status.as_deref(),
+            Some(crate::pincel::PincelError::NotFound.to_string().as_str()),
+            "tiles.png was found; only Pincel is missing"
         );
     }
 }
