@@ -488,7 +488,7 @@ impl Engine {
 
         // No window to draw it in, but the `editor.*` API commands work.
         #[cfg(feature = "editor")]
-        open_editor_session(&mut game_ctx);
+        open_editor_session(&mut game_ctx, configured_pincel());
 
         // Initialize the game (there is no splash in headless mode). A
         // network game starts once the other player is there.
@@ -865,14 +865,25 @@ fn sync_editor_theme(
     *shown = picked;
 }
 
-/// Open the first level under `assets/levels/` for editing.
+/// Open the first level under `assets/levels/` for editing, with the Pincel
+/// program from `[editor] pincel` (docs/specs/open-in-pincel.md).
 #[cfg(feature = "editor")]
-fn open_editor_session(ctx: &mut GameContext) {
-    let session = amigo_editor::EditorSession::open(ctx.assets.base_path().join("levels"));
+fn open_editor_session(ctx: &mut GameContext, pincel: Option<std::path::PathBuf>) {
+    let mut session = amigo_editor::EditorSession::open(ctx.assets.base_path().join("levels"));
+    session.pincel = pincel;
     if let Some(status) = &session.status {
         info!("Editor: {status}");
     }
     ctx.resources.insert(session);
+}
+
+/// `[editor] pincel` from `amigo.toml` in the current directory, made
+/// absolute against that directory.
+#[cfg(feature = "editor")]
+fn configured_pincel() -> Option<std::path::PathBuf> {
+    let file = std::path::Path::new("amigo.toml");
+    let base = amigo_editor::pincel::absolute(std::path::Path::new(""));
+    crate::config::EditorConfig::load_from(file).pincel_path(&base)
 }
 
 /// The level being edited, over the game: its tiles drawn with the level's
@@ -1456,7 +1467,7 @@ impl ApplicationHandler for EngineApp {
         );
         #[cfg(feature = "editor")]
         {
-            open_editor_session(&mut game_ctx);
+            open_editor_session(&mut game_ctx, configured_pincel());
             info!("Editor ready: F9 opens it");
         }
 
@@ -2328,7 +2339,13 @@ mod tests {
         std::fs::create_dir_all(&sprites).unwrap();
         std::fs::write(sprites.join("a.png"), b"").unwrap();
         let mut ctx = GameContext::new(320.0, 180.0, root.to_str().unwrap());
-        super::open_editor_session(&mut ctx);
+        let program = root.join("pincel");
+        super::open_editor_session(&mut ctx, Some(program.clone()));
+        assert_eq!(
+            super::editor_session(&mut ctx).unwrap().pincel,
+            Some(program),
+            "the session starts the configured Pincel"
+        );
         let mut pointer = amigo_editor::PointerState::default();
         let listed = |ctx: &mut GameContext| -> Vec<String> {
             super::editor_session(ctx)

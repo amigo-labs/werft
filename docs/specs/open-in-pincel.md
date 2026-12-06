@@ -82,7 +82,7 @@ Terms used below:
 | Game's `dev.hot_reload` is off | Pincel opens the file; the game shows the change only after a restart (existing behavior) |
 | No level open | The Sprites panel works; the tileset action is disabled (empty tileset name) |
 | File name that is not valid UTF-8 (Linux) | Shown with replacement characters; opening passes the real path |
-| `[editor] pincel = 3` (wrong type) | `amigo.toml` fails to load like with any other wrongly typed key (existing behavior) |
+| `[editor] pincel = 3` (wrong type) | The `[editor]` section is ignored with a warning in the log; the rest of `amigo.toml` loads (see Decisions) |
 | `hero.aseprite` is a directory, `hero.png` a file | The tileset action for `hero` opens `hero.png` |
 | A non-executable `pincel` on `PATH` hides an installed Pincel | AC-11's message names the reason; `[editor] pincel` points at the right one |
 
@@ -116,7 +116,7 @@ Terms used below:
 | AC-10 | `a_vanished_file_is_reported_and_the_list_read_again`, `a_tileset_name_that_matches_nothing_or_leaves_the_folder_is_not_found` (crates/amigo_editor/src/sprites.rs) | built |  |
 | AC-11 | `a_program_that_cannot_start_reports_the_reason` (crates/amigo_editor/src/pincel.rs, Unix); `a_pincel_that_cannot_start_is_reported` (crates/amigo_editor/src/sprites.rs, Unix) | built |  |
 | AC-12 | `a_folder_that_cannot_be_read_is_reported`, `an_unreadable_subfolder_is_reported_and_the_rest_listed` (Unix; as root only the listing is checked) (crates/amigo_editor/src/sprites.rs) | built |  |
-| AC-13 |      | open   |        |
+| AC-13 | `an_editor_section_leaves_the_engine_config_loading` (with and without `editor`), `a_wrongly_typed_editor_section_is_ignored`, `the_pincel_path_is_taken_relative_to_the_config_folder` (crates/amigo_engine/src/config.rs); `opening_the_editor_reads_the_sprites_folder` (crates/amigo_engine/src/engine.rs) | built |  |
 | AC-14 |      | open   |        |
 
 ## Decisions
@@ -127,4 +127,5 @@ Terms used below:
 - 2026-12-06 (build): The editor keeps its own copy of the loader's extension list instead of depending on `amigo_assets`; `the_editor_lists_the_extensions_the_sprite_loader_reads` in `amigo_engine` fails if the two drift apart.
 - 2026-12-06 (build): A thread waits for the started Pincel so it does not linger as a zombie process; the game does not wait for it.
 - 2026-12-06 (build): The process, launch and permission tests run on Unix only (they need a shell script as Pincel stand-in); the search order is tested for all three platforms on every runner.
+- 2026-12-06 (build): `[editor]` is read in its own pass over `amigo.toml` instead of as a field of `EngineConfig` — a new public field on `EngineConfig` (prelude) would break games that build it with a struct literal. So a wrongly typed `[editor] pincel` only drops the `[editor]` section with a warning, not the whole file; the edge case is changed accordingly. `an_editor_section_leaves_the_engine_config_loading` was green at once for `EngineConfig`, which already ignored unknown sections.
 - 2026-12-06 (build): The egui UI tests were written together with the panel, so their red run was a missing function; the logic under them (`sprites.rs`) had a red run against stubs.
