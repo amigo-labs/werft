@@ -87,6 +87,9 @@ pub struct EditorUiState {
     pub tileset_px: Option<(u32, u32)>,
     /// The tileset as an egui user texture, when the renderer registered it.
     pub tileset_image: Option<u64>,
+    /// The sprite files the Sprites panel lists, as last read
+    /// ([`EditorSession::refresh_sprites`]).
+    pub sprites: Vec<crate::sprites::SpriteFile>,
 }
 
 /// The entity types the entity tool always offers.
@@ -239,6 +242,11 @@ pub struct EditorSession {
     pub ui: EditorUiState,
     /// Where the pointer is now, for drawing a drag in progress.
     pointer_world: (f32, f32),
+    /// The Pincel program from `[editor] pincel` in `amigo.toml`, made
+    /// absolute; `None` searches `PATH` and the install locations.
+    pub pincel: Option<PathBuf>,
+    /// Where the search for Pincel looks (docs/specs/open-in-pincel.md).
+    pub pincel_search: crate::pincel::PincelSearch,
 }
 
 impl EditorSession {
@@ -260,6 +268,8 @@ impl EditorSession {
             shown_heatmap: None,
             ui: EditorUiState::default(),
             pointer_world: (0.0, 0.0),
+            pincel: None,
+            pincel_search: crate::pincel::PincelSearch::from_process(),
         }
     }
 

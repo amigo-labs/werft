@@ -488,7 +488,7 @@ impl Engine {
 
         // No window to draw it in, but the `editor.*` API commands work.
         #[cfg(feature = "editor")]
-        open_editor_session(&mut game_ctx);
+        open_editor_session(&mut game_ctx, configured_pincel());
 
         // Initialize the game (there is no splash in headless mode). A
         // network game starts once the other player is there.
@@ -865,14 +865,25 @@ fn sync_editor_theme(
     *shown = picked;
 }
 
-/// Open the first level under `assets/levels/` for editing.
+/// Open the first level under `assets/levels/` for editing, with the Pincel
+/// program from `[editor] pincel` (docs/specs/open-in-pincel.md).
 #[cfg(feature = "editor")]
-fn open_editor_session(ctx: &mut GameContext) {
-    let session = amigo_editor::EditorSession::open(ctx.assets.base_path().join("levels"));
+fn open_editor_session(ctx: &mut GameContext, pincel: Option<std::path::PathBuf>) {
+    let mut session = amigo_editor::EditorSession::open(ctx.assets.base_path().join("levels"));
+    session.pincel = pincel;
     if let Some(status) = &session.status {
         info!("Editor: {status}");
     }
     ctx.resources.insert(session);
+}
+
+/// `[editor] pincel` from `amigo.toml` in the current directory, made
+/// absolute against that directory.
+#[cfg(feature = "editor")]
+fn configured_pincel() -> Option<std::path::PathBuf> {
+    let file = std::path::Path::new("amigo.toml");
+    let base = amigo_editor::pincel::absolute(std::path::Path::new(""));
+    crate::config::EditorConfig::load_from(file).pincel_path(&base)
 }
 
 /// The level being edited, over the game: its tiles drawn with the level's
@@ -986,6 +997,11 @@ fn toggle_editor(ctx: &mut GameContext, pointer: &mut amigo_editor::PointerState
     if active {
         ctx.input.release_all();
         apply_editor_hints(ctx);
+        // The Sprites panel shows the folder as it is now
+        // (docs/specs/open-in-pincel.md).
+        if let Some(session) = editor_session(ctx) {
+            session.refresh_sprites();
+        }
         info!("Editor opened (F9 closes it)");
     } else {
         info!("Editor closed");
@@ -1451,7 +1467,7 @@ impl ApplicationHandler for EngineApp {
         );
         #[cfg(feature = "editor")]
         {
-            open_editor_session(&mut game_ctx);
+            open_editor_session(&mut game_ctx, configured_pincel());
             info!("Editor ready: F9 opens it");
         }
 
@@ -2311,6 +2327,67 @@ mod tests {
             "open editor keeps what egui claims"
         );
         assert!(!egui_takes_event(true, false));
+    }
+
+    // open-in-pincel AC-03: opening the editor reads the sprites folder.
+    #[cfg(feature = "editor")]
+    #[test]
+    fn opening_the_editor_reads_the_sprites_folder() {
+        let root = std::env::temp_dir().join(format!("amigo_f9_sprites_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let sprites = root.join("sprites");
+        std::fs::create_dir_all(&sprites).unwrap();
+        std::fs::write(sprites.join("a.png"), b"").unwrap();
+        let mut ctx = GameContext::new(320.0, 180.0, root.to_str().unwrap());
+        let program = root.join("pincel");
+        super::open_editor_session(&mut ctx, Some(program.clone()));
+        assert_eq!(
+            super::editor_session(&mut ctx).unwrap().pincel,
+            Some(program),
+            "the session starts the configured Pincel"
+        );
+        let mut pointer = amigo_editor::PointerState::default();
+        let listed = |ctx: &mut GameContext| -> Vec<String> {
+            super::editor_session(ctx)
+                .unwrap()
+                .ui
+                .sprites
+                .iter()
+                .map(|f| f.label.clone())
+                .collect()
+        };
+
+        super::toggle_editor(&mut ctx, &mut pointer);
+        assert_eq!(listed(&mut ctx), ["a.png"]);
+
+        std::fs::write(sprites.join("b.aseprite"), b"").unwrap();
+        super::toggle_editor(&mut ctx, &mut pointer); // close: no change
+        assert_eq!(listed(&mut ctx), ["a.png"]);
+        super::toggle_editor(&mut ctx, &mut pointer); // open again
+        assert_eq!(listed(&mut ctx), ["a.png", "b.aseprite"]);
+    }
+
+    // open-in-pincel AC-01: the editor lists what the sprite loader loads.
+    #[cfg(feature = "editor")]
+    #[test]
+    fn the_editor_lists_the_extensions_the_sprite_loader_reads() {
+        for name in [
+            "a.png",
+            "a.aseprite",
+            "a.ase",
+            "a.PNG",
+            "a.Ase",
+            "a.gif",
+            "a.atlas.ron",
+            "a",
+        ] {
+            let path = std::path::Path::new(name);
+            assert_eq!(
+                amigo_editor::sprites::has_sprite_extension(path),
+                amigo_assets::is_sprite_file(path),
+                "{name}"
+            );
+        }
     }
 
     #[cfg(feature = "audio")]

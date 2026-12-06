@@ -268,6 +268,54 @@ impl EngineConfig {
     }
 }
 
+/// The `[editor]` section of `amigo.toml`: settings of the level editor
+/// (docs/specs/open-in-pincel.md). Read on its own, next to
+/// [`EngineConfig`], so `EngineConfig` (stable prelude API) keeps its
+/// fields; `EngineConfig` ignores the section like any unknown one.
+#[cfg(feature = "editor")]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub(crate) struct EditorConfig {
+    /// The Pincel program: a path to it, or to `Pincel.app` on macOS.
+    #[serde(default)]
+    pub pincel: Option<String>,
+}
+
+#[cfg(feature = "editor")]
+impl EditorConfig {
+    /// The `[editor]` section of the config file at `path`. A missing file
+    /// or section is the default; a section that does not parse is reported
+    /// and ignored, so the game still starts.
+    pub(crate) fn load_from(path: &std::path::Path) -> Self {
+        #[derive(Deserialize)]
+        struct File {
+            #[serde(default)]
+            editor: EditorConfig,
+        }
+        let Ok(contents) = std::fs::read_to_string(path) else {
+            return Self::default();
+        };
+        match toml::from_str::<File>(&contents) {
+            Ok(file) => file.editor,
+            Err(e) => {
+                warn!("Ignoring [editor] in '{}': {e}", path.display());
+                Self::default()
+            }
+        }
+    }
+
+    /// The configured Pincel program, relative paths taken from `base` (the
+    /// folder of `amigo.toml`); `None` when unset or empty. `~` and
+    /// environment variables are not expanded.
+    pub(crate) fn pincel_path(&self, base: &std::path::Path) -> Option<std::path::PathBuf> {
+        let raw = self
+            .pincel
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())?;
+        Some(base.join(raw))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -504,5 +552,91 @@ mod tests {
                 "AMIGO_API_PORT='{raw}' should be rejected, not silently applied"
             );
         }
+    }
+
+    // open-in-pincel AC-13
+    #[test]
+    fn an_editor_section_leaves_the_engine_config_loading() {
+        let engine = r#"
+            [window]
+            title = "Pincel Test"
+            width = 800
+            height = 600
+            fullscreen = false
+            vsync = true
+
+            [render]
+            virtual_width = 320
+            virtual_height = 180
+            scale_mode = "pixel_perfect"
+
+            [audio]
+            master_volume = 1.0
+            sfx_volume = 1.0
+            music_volume = 1.0
+
+            [dev]
+            hot_reload = false
+            debug_overlay = false
+            api_server = false
+            api_port = 9999
+        "#;
+        for (name, editor) in [
+            ("editor_none", ""),
+            ("editor_set", "[editor]\npincel = \"tools/pincel\"\n"),
+            ("editor_unknown", "[editor]\npincel = \"p\"\nzoom = 3\n"),
+        ] {
+            let path = write_temp(name, &format!("{engine}\n{editor}"));
+            let config = EngineConfig::load_from(&path, env_of(&[]));
+            assert_eq!(config.window.title, "Pincel Test", "{name}");
+            #[cfg(feature = "editor")]
+            {
+                let expected = match name {
+                    "editor_none" => None,
+                    "editor_set" => Some("tools/pincel".to_string()),
+                    _ => Some("p".to_string()),
+                };
+                assert_eq!(EditorConfig::load_from(&path).pincel, expected, "{name}");
+            }
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+
+    // open-in-pincel AC-13: a broken section is ignored, the game starts.
+    #[cfg(feature = "editor")]
+    #[test]
+    fn a_wrongly_typed_editor_section_is_ignored() {
+        let path = write_temp("editor_wrong", "[editor]\npincel = 3\n");
+        assert_eq!(EditorConfig::load_from(&path), EditorConfig::default());
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(
+            EditorConfig::load_from(std::path::Path::new("no/such/amigo.toml")),
+            EditorConfig::default()
+        );
+    }
+
+    // open-in-pincel AC-07, AC-08: the configured path, relative to amigo.toml.
+    #[cfg(feature = "editor")]
+    #[test]
+    fn the_pincel_path_is_taken_relative_to_the_config_folder() {
+        let base = std::path::Path::new("/games/hero");
+        let with = |p: &str| EditorConfig {
+            pincel: Some(p.to_string()),
+        };
+        assert_eq!(
+            with("tools/pincel").pincel_path(base),
+            Some(base.join("tools/pincel"))
+        );
+        assert_eq!(
+            with("/opt/pincel/pincel").pincel_path(base),
+            Some(std::path::PathBuf::from("/opt/pincel/pincel"))
+        );
+        assert_eq!(with("  ").pincel_path(base), None, "empty counts as unset");
+        assert_eq!(EditorConfig::default().pincel_path(base), None);
+        assert_eq!(
+            with("~/pincel").pincel_path(base),
+            Some(base.join("~/pincel")),
+            "no ~ expansion"
+        );
     }
 }
