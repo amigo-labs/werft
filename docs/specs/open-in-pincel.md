@@ -110,11 +110,11 @@ Terms used below:
 | AC-04 |      | open   |        |
 | AC-05 |      | open   |        |
 | AC-06 |      | open   |        |
-| AC-07 |      | open   |        |
-| AC-08 |      | open   |        |
-| AC-09 |      | open   |        |
+| AC-07 | `the_configured_path_wins_over_path`, `path_is_searched_in_order_and_directories_are_skipped`, `windows_looks_for_pincel_exe_on_path`, `path_comes_before_the_install_locations`, `install_locations_follow_the_platform_order`, `unknown_folders_drop_their_locations`, `an_installed_pincel_is_found` (crates/amigo_editor/src/pincel.rs) | built |  |
+| AC-08 | `a_configured_path_that_names_no_program_stops_the_search`, `a_configured_app_bundle_stands_for_its_program` (crates/amigo_editor/src/pincel.rs) | built |  |
+| AC-09 | `nothing_found_names_the_homepage_and_the_setting` (crates/amigo_editor/src/pincel.rs) | built |  |
 | AC-10 |      | open   |        |
-| AC-11 |      | open   |        |
+| AC-11 | `a_program_that_cannot_start_reports_the_reason` (crates/amigo_editor/src/pincel.rs, Unix) | built |  |
 | AC-12 |      | open   |        |
 | AC-13 |      | open   |        |
 | AC-14 |      | open   |        |

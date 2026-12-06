@@ -1,6 +1,7 @@
 pub mod auto_path;
 pub mod collision_editor;
 pub mod heatmap;
+pub mod pincel;
 pub mod play_state;
 pub mod playtest;
 pub mod plugin;
