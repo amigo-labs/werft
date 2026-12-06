@@ -334,15 +334,25 @@ mod tests {
         assert_eq!(search(Platform::Linux).install_locations().len(), 2);
     }
 
+    /// Whether `found` is the file `expected`. On macOS and Windows the file
+    /// system ignores case, so `pincel` finds a file named `Pincel` under the
+    /// spelling it asked for: compare the files' contents, not the names.
+    fn same_file(found: &Path, expected: &Path) -> bool {
+        found.to_string_lossy().to_lowercase() == expected.to_string_lossy().to_lowercase()
+            && std::fs::read(found).ok() == std::fs::read(expected).ok()
+    }
+
     // AC-07
     #[test]
     fn an_installed_pincel_is_found() {
         let dir = temp_dir("installed");
         let exe = dir.join("Pincel").join("Pincel.exe");
         touch(&exe);
+        std::fs::write(&exe, b"installed").unwrap();
         let mut s = search(Platform::Windows);
         s.program_files = Some(dir.clone());
-        assert_eq!(locate(None, &s), Ok(exe));
+        let found = locate(None, &s).unwrap();
+        assert!(same_file(&found, &exe), "{found:?}");
     }
 
     // AC-08
@@ -376,7 +386,9 @@ mod tests {
         let app = dir.join("Pincel.app");
         let bin = app.join("Contents").join("MacOS").join("Pincel");
         touch(&bin);
-        assert_eq!(locate(Some(&app), &search(Platform::MacOs)), Ok(bin));
+        std::fs::write(&bin, b"bundled").unwrap();
+        let found = locate(Some(&app), &search(Platform::MacOs)).unwrap();
+        assert!(same_file(&found, &bin), "{found:?}");
     }
 
     // AC-09
