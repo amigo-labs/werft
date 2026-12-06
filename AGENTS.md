@@ -154,6 +154,24 @@ adds to this list when a loop surprised it.
   with it** (the dev profile keeps it; a few test builds alone reached
   8 GB). On a small disk set `CARGO_PROFILE_DEV_DEBUG=0
   CARGO_PROFILE_TEST_DEBUG=0` next to `CARGO_INCREMENTAL=0` for the run.
+- **macOS and Windows runners ignore case in file names.** Looking up
+  `pincel` finds a file named `Pincel` there and returns the path in the
+  spelling that was asked for, so a test comparing paths letter by letter
+  passes on Linux and fails only on the other two. Compare the files
+  (content or identity), not the spelling (`same_file` in
+  `crates/amigo_editor/src/pincel.rs`).
+- **The fast gate's clippy does not see the editor UI.** `cargo clippy
+  --workspace` builds default features, and `egui_ui` sits behind
+  `amigo_editor/egui` (pulled in by `amigo_engine/editor`). Before a commit
+  that touches the editor UI, also run `cargo clippy -p amigo_editor -p
+  amigo_engine --features amigo_engine/editor --all-targets -- -D warnings`;
+  the full gates cover it via cargo-hack (install it with `cargo install
+  cargo-hack --locked` if the gate goes red in 0.1 s).
+- **Reading the editor UI through accesskit:** plain text carries its words
+  as the node's `value`, widgets as its `label`; a label and its text run
+  both carry them; and the node map is not in screen order. Tests that
+  check what is shown collect `label().or(value())` and sort
+  (`crates/amigo_editor/src/egui_ui.rs`).
 
 ## Spec workflow profile
 

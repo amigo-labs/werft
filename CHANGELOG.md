@@ -6,6 +6,17 @@ Notable changes per release. Format loosely follows
 
 ## [Unreleased]
 
+### Added — open sprites in Pincel (docs/specs/open-in-pincel.md)
+
+- **Sprites panel:** the level editor lists the sprite files under
+  `assets/sprites/` (Refresh, read again when F9 opens the editor and after
+  a drop), each with "Open in Pincel"; "Open tileset in Pincel" opens the
+  level's tileset sprite.
+- **Finding Pincel:** `[editor] pincel` in `amigo.toml`, else `pincel` on
+  `PATH`, else the standard install locations of Windows, macOS and Linux.
+  Pincel is started as its own program; saved changes reach the running
+  game through hot reload.
+
 ### Added — rendering extensions (docs/specs/engine/rendering-extensions.md)
 
 - **Sprite transform:** `SpriteInstance` has a pivot (`origin`), a
