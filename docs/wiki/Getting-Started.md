@@ -14,7 +14,7 @@ See [Installation](Installation) for detailed setup instructions.
 
 ```sh
 # Install the CLI
-curl -fsSL https://raw.githubusercontent.com/amigo-labs/amigo-engine/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/amigo-labs/werft/main/install.sh | sh
 
 # Scaffold a new game (`amigo list-templates` shows the other templates)
 amigo new my_game --template platformer
@@ -131,7 +131,7 @@ impl Game for MyGame {
 ```
 
 Render positions are `RenderVec2` (f32). Simulation state uses `SimVec2` with
-fixed-point `Fix` components instead — see [ADR-0001](https://github.com/amigo-labs/amigo-engine/blob/main/docs/adrs/0001-fixed-point-simulation.md)
+fixed-point `Fix` components instead — see [ADR-0001](https://github.com/amigo-labs/werft/blob/main/docs/adrs/0001-fixed-point-simulation.md)
 for why the two are separate. There is no `Vec2` in the prelude.
 
 Place a `player.png` or `player.aseprite` in `assets/sprites/`; subfolders

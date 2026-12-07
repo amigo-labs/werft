@@ -2,7 +2,7 @@
 
 A pixel-art game engine in Rust with AI asset generation and algorithmic chiptune music.
 
-Pre-1.0: the [README](https://github.com/amigo-labs/amigo-engine#status) lists
+Pre-1.0: the [README](https://github.com/amigo-labs/werft#status) lists
 which subsystems work end to end and which are not wired into the engine yet.
 
 ## Getting Started

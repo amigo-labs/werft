@@ -1,6 +1,6 @@
 #!/bin/sh
 # Amigo Engine CLI installer
-# Usage: curl -fsSL https://raw.githubusercontent.com/amigo-labs/amigo-engine/main/install.sh | sh
+# Usage: curl -fsSL https://raw.githubusercontent.com/amigo-labs/werft/main/install.sh | sh
 #
 # POSIX sh on purpose: the documented invocation pipes into `sh`, which is dash on
 # Debian and Ubuntu. `set -o pipefail` is a bashism that dash rejects outright, so
@@ -9,7 +9,7 @@
 # the resolved version), so pipefail bought nothing.
 set -eu
 
-REPO="amigo-labs/amigo-engine"
+REPO="amigo-labs/werft"
 INSTALL_DIR="${AMIGO_INSTALL_DIR:-$HOME/.amigo/bin}"
 BINARY_NAME="amigo"
 

@@ -5,8 +5,8 @@
 <h1 align="center">amigo-engine</h1>
 
 <p align="center">
-  <a href="https://github.com/amigo-labs/amigo-engine/actions/workflows/ci.yml">
-    <img src="https://github.com/amigo-labs/amigo-engine/actions/workflows/ci.yml/badge.svg" alt="CI" />
+  <a href="https://github.com/amigo-labs/werft/actions/workflows/ci.yml">
+    <img src="https://github.com/amigo-labs/werft/actions/workflows/ci.yml/badge.svg" alt="CI" />
   </a>
   <img src="https://img.shields.io/badge/license-MIT%2FApache--2.0-blue" alt="License" />
   <img src="https://img.shields.io/badge/edition-2024-orange" alt="Rust edition 2024" />
@@ -50,19 +50,19 @@ The full list of open findings is in
 
 ```sh
 # Install the CLI (no Rust needed)
-curl -fsSL https://raw.githubusercontent.com/amigo-labs/amigo-engine/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/amigo-labs/werft/main/install.sh | sh
 ```
 
 **Windows (PowerShell):**
 ```powershell
-irm https://raw.githubusercontent.com/amigo-labs/amigo-engine/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/amigo-labs/werft/main/install.ps1 | iex
 ```
 
 Or build it from source, which needs the [Rust toolchain](https://rustup.rs/)
-(on Linux, install the [system libraries](https://github.com/amigo-labs/amigo-engine/wiki/Installation#system-dependencies-linux) first):
+(on Linux, install the [system libraries](https://github.com/amigo-labs/werft/wiki/Installation#system-dependencies-linux) first):
 
 ```sh
-cargo install --git https://github.com/amigo-labs/amigo-engine amigo_cli
+cargo install --git https://github.com/amigo-labs/werft amigo_cli
 ```
 
 Then create and run a game:
@@ -86,14 +86,14 @@ The [`examples/`](examples) directory contains runnable demos (`cargo run -p ami
 
 ## Documentation
 
-See the **[Wiki](https://github.com/amigo-labs/amigo-engine/wiki)** for full documentation:
+See the **[Wiki](https://github.com/amigo-labs/werft/wiki)** for full documentation:
 
-- [Installation](https://github.com/amigo-labs/amigo-engine/wiki/Installation) -- detailed setup guide
-- [CLI Reference](https://github.com/amigo-labs/amigo-engine/wiki/CLI-Reference) -- all commands
-- [AI Setup](https://github.com/amigo-labs/amigo-engine/wiki/AI-Setup) -- `amigo setup` for AI pipelines
-- [Audio Pipeline](https://github.com/amigo-labs/amigo-engine/wiki/Audio-Pipeline) -- audio-to-tidal conversion
-- [Architecture](https://github.com/amigo-labs/amigo-engine/wiki/Architecture) -- crate overview
-- [Specifications](https://github.com/amigo-labs/amigo-engine/wiki/Specifications) -- engine module specs
+- [Installation](https://github.com/amigo-labs/werft/wiki/Installation) -- detailed setup guide
+- [CLI Reference](https://github.com/amigo-labs/werft/wiki/CLI-Reference) -- all commands
+- [AI Setup](https://github.com/amigo-labs/werft/wiki/AI-Setup) -- `amigo setup` for AI pipelines
+- [Audio Pipeline](https://github.com/amigo-labs/werft/wiki/Audio-Pipeline) -- audio-to-tidal conversion
+- [Architecture](https://github.com/amigo-labs/werft/wiki/Architecture) -- crate overview
+- [Specifications](https://github.com/amigo-labs/werft/wiki/Specifications) -- engine module specs
 
 ## License
 

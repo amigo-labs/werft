@@ -7,13 +7,13 @@ The `amigo` CLI is distributed as a pre-built binary. No Rust required.
 **Linux / macOS:**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/amigo-labs/amigo-engine/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/amigo-labs/werft/main/install.sh | sh
 ```
 
 **Windows (PowerShell):**
 
 ```powershell
-irm https://raw.githubusercontent.com/amigo-labs/amigo-engine/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/amigo-labs/werft/main/install.ps1 | iex
 ```
 
 Pre-built binaries exist from v0.1.0 on. The v0.0.x releases were tagged
@@ -54,7 +54,7 @@ Requires the [Rust toolchain](https://rustup.rs/):
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
 # Install the CLI straight from the repository
-cargo install --git https://github.com/amigo-labs/amigo-engine amigo_cli
+cargo install --git https://github.com/amigo-labs/werft amigo_cli
 ```
 
 From a local checkout, `cargo install --path tools/amigo_cli` works too. On

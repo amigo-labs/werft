@@ -17,7 +17,7 @@ sudo apt-get install -y \
 This is the same list CI installs (`.github/actions/install-system-deps`).
 
 ```sh
-git clone https://github.com/amigo-labs/amigo-engine.git
+git clone https://github.com/amigo-labs/werft.git
 cd amigo-engine
 cargo build --workspace
 cargo test --workspace
