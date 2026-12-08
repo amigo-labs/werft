@@ -1,8 +1,8 @@
 # Amigo Engine CLI installer for Windows
-# Usage: irm https://raw.githubusercontent.com/amigo-labs/amigo-engine/main/install.ps1 | iex
+# Usage: irm https://raw.githubusercontent.com/amigo-labs/werft/main/install.ps1 | iex
 $ErrorActionPreference = "Stop"
 
-$Repo = "amigo-labs/amigo-engine"
+$Repo = "amigo-labs/werft"
 $InstallDir = if ($env:AMIGO_INSTALL_DIR) { $env:AMIGO_INSTALL_DIR } else { "$env:USERPROFILE\.amigo\bin" }
 $BinaryName = "amigo.exe"
 

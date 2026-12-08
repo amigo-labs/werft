@@ -99,7 +99,7 @@ The engine supports all classic 2D pixel art genres: Tower Defense, Platformer/J
 ### Module Structure (Cargo Workspace)
 
 ```
-amigo-engine/                   # github.com/amigo-labs/amigo-engine
+amigo-engine/                   # github.com/amigo-labs/werft
 +-- Cargo.toml                  # Workspace root
 +-- crates/
 |   +-- amigo_core/              # Math, types, Fixed-Point, SparseSet ECS

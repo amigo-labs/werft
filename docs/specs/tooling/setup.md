@@ -20,12 +20,12 @@ Die CLI selbst wird als vorkompiliertes Binary von GitHub Releases heruntergelad
 
 **Linux / macOS:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/amigo-labs/amigo-engine/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/amigo-labs/werft/main/install.sh | sh
 ```
 
 **Windows (PowerShell):**
 ```powershell
-irm https://raw.githubusercontent.com/amigo-labs/amigo-engine/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/amigo-labs/werft/main/install.ps1 | iex
 ```
 
 ### install.sh
@@ -34,7 +34,7 @@ irm https://raw.githubusercontent.com/amigo-labs/amigo-engine/main/install.ps1 |
 #!/bin/sh
 set -e
 
-REPO="amigo-labs/amigo-engine"
+REPO="amigo-labs/werft"
 INSTALL_DIR="$HOME/.amigo/bin"
 
 # Plattform erkennen
@@ -92,7 +92,7 @@ echo "  amigo new my-game # Create your first game"
 ### install.ps1 (Windows)
 
 ```powershell
-$repo = "amigo-labs/amigo-engine"
+$repo = "amigo-labs/werft"
 $installDir = "$env:USERPROFILE\.amigo\bin"
 
 $release = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest"
@@ -180,7 +180,7 @@ jobs:
 
 ```bash
 # 1. CLI installieren (one-liner, kein Rust nötig)
-curl -fsSL https://raw.githubusercontent.com/amigo-labs/amigo-engine/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/amigo-labs/werft/main/install.sh | sh
 source ~/.bashrc
 
 # 2. Python-Tools installieren (kein Python nötig)

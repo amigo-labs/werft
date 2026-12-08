@@ -558,7 +558,7 @@ panic = "abort"
 /// the engine revision this CLI was built from (pinned for reproducible
 /// builds) > unpinned git as a last resort.
 fn engine_dependency(args: &[String]) -> String {
-    const GIT_URL: &str = "https://github.com/amigo-labs/amigo-engine";
+    const GIT_URL: &str = "https://github.com/amigo-labs/werft";
 
     if let Some(path) = find_flag(args, "--path") {
         let given = PathBuf::from(&path);

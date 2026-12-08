@@ -45,7 +45,7 @@ edition = "2024"
 # 1.95). CI checks it; raise it when an upgrade needs a newer compiler.
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/amigo-labs/amigo-engine"
+repository = "https://github.com/amigo-labs/werft"
 
 [workspace.dependencies]
 # Internal crates. The version must match [workspace.package] version.
