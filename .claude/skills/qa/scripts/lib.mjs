@@ -41,6 +41,21 @@ export function loadGates(dir) {
   return null;
 }
 
+/**
+ * The time limit of `gate` in ms: its `timeoutMinutes` when it sets one,
+ * else `fallbackMs`.
+ */
+export function gateTimeoutMs(gate, fallbackMs) {
+  return gate.timeoutMinutes === undefined ? fallbackMs : gate.timeoutMinutes * 60000;
+}
+
+/** The names of the gates whose `timeoutMinutes` is set but no finite number above 0. */
+export function invalidTimeouts(gates) {
+  return gates
+    .filter(gate => gate.timeoutMinutes !== undefined && !(typeof gate.timeoutMinutes === 'number' && Number.isFinite(gate.timeoutMinutes) && gate.timeoutMinutes > 0))
+    .map(gate => gate.name ?? gate.id);
+}
+
 const MAX_GATE_OUTPUT = 32 * 1024 * 1024;
 // "nicht gefunden": cmd.exe reports a missing command in the system language
 const ERROR_LINE = /error|×|✖|failed|FAIL|panicked|not found|not recognized|nicht gefunden/i;
@@ -108,9 +123,19 @@ function dependencies(gates) {
  * not green (or can never be met) is skipped. Results come back in list
  * order, each `{ gate, status, output, durationMs, blockedBy? }` with status
  * ok | failed | timeout | skipped; `onSettled` sees each one as it finishes.
+ * Every gate runs at most `timeoutMs`; with `perGateTimeouts` a gate's own
+ * `timeoutMinutes` replaces that limit. The hooks leave it off: their budget
+ * is theirs, whatever a gate of the full list may take. They set `budgetMs`
+ * instead, the time for the whole list: gates that wait for each other share
+ * it, so the hook answers before its own time limit kills it.
  */
-export function runGates(dir, gates, { timeoutMs, onSettled = () => {} }) {
+export function runGates(dir, gates, { timeoutMs, budgetMs, perGateTimeouts = false, onSettled = () => {} }) {
   const needs = dependencies(gates);
+  const deadline = budgetMs === undefined ? Infinity : Date.now() + budgetMs;
+  const limitOf = gate => {
+    const own = perGateTimeouts ? gateTimeoutMs(gate, timeoutMs) : (timeoutMs ?? budgetMs);
+    return Math.max(1, Math.min(own, deadline - Date.now()));
+  };
   const results = gates.map(() => undefined);
   let running = 0;
 
@@ -133,7 +158,7 @@ export function runGates(dir, gates, { timeoutMs, onSettled = () => {} }) {
           } else if (needs[index].every(need => results[need]?.status === 'ok')) {
             results[index] = { gate, status: 'running' };
             running++;
-            runGate(dir, gate, timeoutMs).then(result => {
+            runGate(dir, gate, limitOf(gate)).then(result => {
               running--;
               finish(index, result);
               schedule();
@@ -151,6 +176,16 @@ export function runGates(dir, gates, { timeoutMs, onSettled = () => {} }) {
 
     schedule();
   });
+}
+
+/**
+ * Whether a red gate failed on a file another program holds open (a running
+ * dev server, an open IDE). "os error 32" means that only on Windows; on Unix
+ * it is a broken pipe, an ordinary failure.
+ */
+export function failedOnLock(result, platform = process.platform) {
+  const pattern = platform === 'win32' ? /being used by another process|EBUSY|os error 32\b/i : /EBUSY/;
+  return result.status === 'failed' && pattern.test(result.output);
 }
 
 /** The lines of a gate's output that name the errors, or its last lines if none does. */
