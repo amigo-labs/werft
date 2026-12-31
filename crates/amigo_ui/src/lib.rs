@@ -401,25 +401,33 @@ impl UiContext {
         }
 
         if *focused {
+            // The cursor counts letters, String works on byte offsets.
+            let byte_at = |buffer: &str, cursor: usize| {
+                buffer
+                    .char_indices()
+                    .nth(cursor)
+                    .map_or(buffer.len(), |(at, _)| at)
+            };
+            *cursor = (*cursor).min(buffer.chars().count());
             // Process typed characters
             for &ch in input.text_input() {
                 if ch == '\x08' {
                     // Backspace
                     if *cursor > 0 {
                         *cursor -= 1;
-                        buffer.remove(*cursor);
+                        buffer.remove(byte_at(buffer, *cursor));
                     }
                 } else if ch == '\x7f' {
                     // Delete
-                    if *cursor < buffer.len() {
-                        buffer.remove(*cursor);
+                    let at = byte_at(buffer, *cursor);
+                    if at < buffer.len() {
+                        buffer.remove(at);
                     }
                 } else if !ch.is_control() {
-                    buffer.insert(*cursor, ch);
+                    buffer.insert(byte_at(buffer, *cursor), ch);
                     *cursor += 1;
                 }
             }
-            *cursor = (*cursor).min(buffer.len());
         }
 
         // Draw text
@@ -676,5 +684,28 @@ mod tests {
 
         let mut ui = UiContext::new();
         assert!(ui.checkbox("sound", 36.0, 36.0, false, &input));
+    }
+
+    fn type_into(buffer: &mut String, cursor: &mut usize, keys: &str) {
+        let mut input = InputState::new();
+        for ch in keys.chars() {
+            input.handle_text_input(ch);
+        }
+        let mut focused = true;
+        UiContext::new().text_input(0.0, 0.0, 100.0, buffer, cursor, &mut focused, &input);
+    }
+
+    #[test]
+    fn a_text_field_takes_letters_beyond_ascii() {
+        let (mut buffer, mut cursor) = (String::new(), 0);
+        type_into(&mut buffer, &mut cursor, "Bär");
+        assert_eq!((buffer.as_str(), cursor), ("Bär", 3));
+        type_into(&mut buffer, &mut cursor, "\u{8}\u{8}");
+        assert_eq!((buffer.as_str(), cursor), ("B", 1));
+
+        // Delete removes the letter under the cursor.
+        let (mut buffer, mut cursor) = ("üb".to_string(), 0);
+        type_into(&mut buffer, &mut cursor, "\u{7f}");
+        assert_eq!((buffer.as_str(), cursor), ("b", 0));
     }
 }
