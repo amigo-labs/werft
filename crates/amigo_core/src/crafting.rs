@@ -179,10 +179,15 @@ pub enum CraftError {
 
 /// Check if an inventory has enough materials for a recipe.
 pub fn can_craft(recipe: &Recipe, inventory: &Inventory) -> bool {
-    recipe
-        .ingredients
-        .iter()
-        .all(|ing| inventory.has(ing.item_id, ing.count))
+    recipe.ingredients.iter().all(|ing| {
+        // A recipe may list an item more than once; it needs the sum.
+        let needed = recipe
+            .ingredients
+            .iter()
+            .filter(|other| other.item_id == ing.item_id)
+            .fold(0u32, |sum, other| sum.saturating_add(other.count));
+        inventory.has(ing.item_id, needed)
+    })
 }
 
 /// Execute a crafting recipe: consume ingredients and produce results.
@@ -578,5 +583,18 @@ mod tests {
 
         let smelting = recipes.by_category("Smelting");
         assert_eq!(smelting.len(), 1);
+    }
+
+    #[test]
+    fn an_ingredient_listed_twice_needs_both_amounts() {
+        let (recipes, items) = test_registry();
+        let mut recipe = recipes.get(RecipeId(1)).unwrap().clone();
+        let again = recipe.ingredients[0].clone();
+        recipe.ingredients.push(again); // 5 + 5 wood
+        let mut inv = Inventory::new(20);
+        inv.add(ItemInstance::with_stack(1, 7), &items);
+        assert!(!can_craft(&recipe, &inv));
+        inv.add(ItemInstance::with_stack(1, 3), &items);
+        assert!(can_craft(&recipe, &inv));
     }
 }

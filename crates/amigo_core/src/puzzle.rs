@@ -1446,18 +1446,7 @@ impl LevelLoader {
         let def: LevelDef =
             ron::from_str(&contents).map_err(|e| LoadError::Parse(e.to_string()))?;
 
-        // Validate dimensions.
-        let expected = (def.width * def.height) as usize;
-        if def.tiles.len() != expected {
-            return Err(LoadError::Validation(format!(
-                "tile count {} doesn't match {}x{} = {}",
-                def.tiles.len(),
-                def.width,
-                def.height,
-                expected
-            )));
-        }
-
+        Self::check_dimensions(&def)?;
         Ok(def)
     }
 
@@ -1465,8 +1454,13 @@ impl LevelLoader {
     pub fn load_from_str(ron_str: &str) -> Result<LevelDef, LoadError> {
         let def: LevelDef = ron::from_str(ron_str).map_err(|e| LoadError::Parse(e.to_string()))?;
 
-        let expected = (def.width * def.height) as usize;
-        if def.tiles.len() != expected {
+        Self::check_dimensions(&def)?;
+        Ok(def)
+    }
+
+    fn check_dimensions(def: &LevelDef) -> Result<(), LoadError> {
+        let expected = u64::from(def.width) * u64::from(def.height);
+        if def.tiles.len() as u64 != expected {
             return Err(LoadError::Validation(format!(
                 "tile count {} doesn't match {}x{} = {}",
                 def.tiles.len(),
@@ -1475,8 +1469,7 @@ impl LevelLoader {
                 expected
             )));
         }
-
-        Ok(def)
+        Ok(())
     }
 
     /// Convert a LevelDef into a playable PuzzleState + WinCondition + HintSystem.
@@ -2421,5 +2414,19 @@ mod tests {
         let mut progress = LevelProgress::default();
         progress.mark_complete("sokoban_1", stack.move_count() as u32);
         assert_eq!(progress.best_score("sokoban_1"), Some(5));
+    }
+
+    #[test]
+    fn a_level_with_overflowing_dimensions_is_refused() {
+        // 65536 * 65536 wraps to 0 in u32, which matched an empty tile list.
+        let ron = r#"(
+            name: "huge", width: 65536, height: 65536, tiles: [], entities: [],
+            win_condition: EntityAtPosition(entity_type: Player, target: (x: 2, y: 1)),
+            solution: None, par_moves: None,
+        )"#;
+        assert!(matches!(
+            LevelLoader::load_from_str(ron),
+            Err(LoadError::Validation(_))
+        ));
     }
 }
