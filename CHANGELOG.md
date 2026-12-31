@@ -6,6 +6,49 @@ Notable changes per release. Format loosely follows
 
 ## [Unreleased]
 
+### Fixed — saves, game types, editor tools (audit follow-up)
+
+- **Saves:** after a restart the autosave rotation goes on with the free or
+  oldest slot instead of overwriting the newest one. A slot that an
+  interrupted save left as `.old` is listed and can be deleted. A damaged
+  meta-progression save is moved to `slot_9999.damaged` instead of being
+  overwritten.
+- **Roguelike:** `RunManager::floor_rng` depends only on the run seed and the
+  floor, no longer on the rolls made before.
+- **Raycast:** the hit normal belongs to the edge the ray crossed, and a ray
+  stops on a slope it meets inside a tile.
+- **Pathfinding:** a flow field no longer points diagonally past a blocked
+  corner. `point_in_aoe` hits a target straight ahead of a cone.
+- **Platformer:** a dash that starts and ends on the ground is available
+  again; walking off a ledge uses up the ground jump once coyote time is
+  over; a dash of 0 ticks ends at once.
+- **Achievements** added to a game after a save was written can be unlocked.
+- **Tower defense:** prices beyond `i32::MAX` no longer pay the player; a
+  tower without tiers and a speed of NaN are refused.
+- Extends without a rising last threshold no longer hang; recipes that list
+  an item twice need the sum; oversized puzzle levels are refused; a backlog
+  with room for 0 entries stays empty.
+- **Tilemaps:** falling tiles stay at the edge of the loaded world instead of
+  vanishing and fall one row per step across chunks; `place_tile` does
+  nothing where no chunk is loaded.
+- **Text fields** accept and delete letters beyond ASCII.
+- **Mods** load after their dependencies whatever their priority;
+  deactivating one also deactivates indirect dependents.
+- **Import:** LDtk levels with a grid size of 0 and MML with impossible
+  lengths or octaves are errors instead of panics; LDtk tiles outside their
+  layer are left out.
+- **Tidal files** keep `fast`, `rev`, each voice's own `slow` and stacks when
+  they are formatted; repeats of an empty group end.
+- **Scenes:** the overlay that returns `Pop` is the one that closes. A
+  looping animation clip without length no longer turns its time into NaN.
+- **API:** a window runs every tick of a `tick` / `debug.step` request (it
+  dropped all but the first 32); a headless engine still answers `quit` and
+  `pause` during a huge one.
+- **MCP servers** no longer answer notifications and answer an unreadable
+  line with a null id. `--server` accepts a trailing slash.
+- **`amigo connect`** keeps the other servers in `.mcp.json`, and `--global`
+  writes `~/.claude.json`, the file Claude Code reads.
+
 ### Added — open sprites in Pincel (docs/specs/open-in-pincel.md)
 
 - **Sprites panel:** the level editor lists the sprite files under
