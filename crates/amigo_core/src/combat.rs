@@ -413,7 +413,8 @@ pub fn point_in_aoe(
                 return false;
             }
             let dot = (dx * direction.x + dy * direction.y) / (dist * dir_len);
-            dot.acos() <= *half_angle
+            // Rounding can push the cosine just past ±1, where acos is NaN.
+            dot.clamp(-1.0, 1.0).acos() <= *half_angle
         }
         AoeShape::Line { width, length } => {
             let dir_len = (direction.x * direction.x + direction.y * direction.y).sqrt();
@@ -539,5 +540,25 @@ mod tests {
         // Move past range
         proj.update(1.5, None);
         assert!(!proj.alive);
+    }
+
+    #[test]
+    fn a_point_straight_ahead_is_in_the_cone() {
+        // Rounding pushes the cosine of some of these just above 1.
+        for i in 1..200 {
+            let d = RenderVec2::new(i as f32 * 0.37, i as f32 * 0.11 + 0.3);
+            assert!(
+                point_in_aoe(
+                    d,
+                    RenderVec2::ZERO,
+                    d,
+                    &AoeShape::Cone {
+                        radius: 1000.0,
+                        half_angle: 0.1
+                    }
+                ),
+                "{d:?}"
+            );
+        }
     }
 }
