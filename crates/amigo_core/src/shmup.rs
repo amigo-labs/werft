@@ -504,9 +504,18 @@ impl ExtendState {
                 // Repeat the last interval.
                 let last = thresholds[thresholds.len() - 1];
                 let prev = thresholds[thresholds.len() - 2];
-                let interval = last - prev;
                 let extra = (self.next_threshold_index - thresholds.len() + 1) as u64;
-                last + interval * extra
+                // Without a rising last step there is no interval to repeat;
+                // the next threshold would be reached again and again.
+                let next = last
+                    .checked_sub(prev)
+                    .filter(|&interval| interval > 0)
+                    .and_then(|interval| interval.checked_mul(extra))
+                    .and_then(|step| last.checked_add(step));
+                match next {
+                    Some(threshold) => threshold,
+                    None => break,
+                }
             } else {
                 // No more thresholds.
                 break;
@@ -836,5 +845,16 @@ mod tests {
         // 5th tick breaks the chain.
         scoring.tick();
         assert_eq!(scoring.chain, 0);
+    }
+
+    #[test]
+    fn extends_with_a_flat_or_falling_last_step_do_not_repeat_forever() {
+        for score_thresholds in [vec![100, 100], vec![200, 100]] {
+            let mut state = ExtendState::new(ExtendConfig {
+                score_thresholds,
+                repeating: true,
+            });
+            assert_eq!(state.check_score(1_000_000), 2);
+        }
     }
 }
