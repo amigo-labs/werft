@@ -23,6 +23,11 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::KeyCode;
 use winit::window::{Window, WindowId};
 
+/// Most API-requested ticks run in one go. A bigger request continues in the
+/// next round, so the engine still hears `pause` and `quit` in between.
+#[cfg(feature = "api")]
+const API_TICKS_PER_ROUND: u64 = 10_000;
+
 /// A plugin: a reusable piece of engine behaviour a game adds with
 /// [`EngineBuilder::add_plugin`]. It registers events, resources and systems
 /// in [`build`](Plugin::build), and gets hooks before and after every tick's
@@ -587,7 +592,7 @@ impl Engine {
             let ticks_requested = if control.paused {
                 0
             } else {
-                std::mem::take(&mut control.pending_ticks)
+                control.take_ticks(API_TICKS_PER_ROUND)
             };
             let mut quit = false;
 
@@ -605,7 +610,7 @@ impl Engine {
                         // Waiting for the other player's input: keep the
                         // rest of the request for the next round.
                         TickOutcome::Stalled => {
-                            control.pending_ticks += ticks_requested - done;
+                            control.request_ticks(ticks_requested - done);
                             break;
                         }
                         TickOutcome::Quit => {
@@ -1805,7 +1810,7 @@ impl ApplicationHandler for EngineApp {
                 #[cfg(feature = "api")]
                 let (sim_paused, sim_speed, forced_ticks) = {
                     let c = &mut state.api_control;
-                    (c.paused, c.speed, std::mem::take(&mut c.pending_ticks))
+                    (c.paused, c.speed, c.take_ticks(API_TICKS_PER_ROUND))
                 };
                 #[cfg(not(feature = "api"))]
                 let (sim_paused, sim_speed, forced_ticks) = (false, 1.0f32, 0u64);
@@ -1882,7 +1887,7 @@ impl ApplicationHandler for EngineApp {
                             #[cfg(feature = "api")]
                             {
                                 let left = (total - done).min(budget.forced);
-                                state.api_control.pending_ticks += u64::from(left);
+                                state.api_control.request_ticks(u64::from(left));
                             }
                             #[cfg(not(feature = "api"))]
                             let _ = done;

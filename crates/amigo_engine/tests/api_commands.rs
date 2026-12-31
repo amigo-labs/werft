@@ -195,3 +195,14 @@ fn draining_an_empty_queue_creates_no_inbox() {
         "no commands means no resource churn"
     );
 }
+
+#[test]
+fn huge_tick_requests_add_up_without_overflowing() {
+    let (shared, mut ctx, mut stack, mut control) = harness();
+    for _ in 0..2 {
+        handle_request(&request("amigo_tick", json!({"count": u64::MAX})), &shared);
+        handle_request(&request("debug.step", json!({"ticks": u64::MAX})), &shared);
+    }
+    drain_api_commands(&shared, &mut ctx, &mut stack, &mut control);
+    assert_eq!(control.pending_ticks, u64::MAX);
+}
