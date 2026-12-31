@@ -23,10 +23,10 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::KeyCode;
 use winit::window::{Window, WindowId};
 
-/// Most API-requested ticks run in one go. A bigger request continues in the
-/// next round, so the engine still hears `pause` and `quit` in between.
+/// Most API-requested ticks a headless engine runs in one go. A bigger request
+/// continues in the next round, so the engine still hears `pause` and `quit` in between.
 #[cfg(feature = "api")]
-const API_TICKS_PER_ROUND: u64 = 10_000;
+const HEADLESS_TICKS_PER_ROUND: u64 = 10_000;
 
 /// A plugin: a reusable piece of engine behaviour a game adds with
 /// [`EngineBuilder::add_plugin`]. It registers events, resources and systems
@@ -592,7 +592,7 @@ impl Engine {
             let ticks_requested = if control.paused {
                 0
             } else {
-                control.take_ticks(API_TICKS_PER_ROUND)
+                control.take_ticks(HEADLESS_TICKS_PER_ROUND)
             };
             let mut quit = false;
 
@@ -1810,7 +1810,8 @@ impl ApplicationHandler for EngineApp {
                 #[cfg(feature = "api")]
                 let (sim_paused, sim_speed, forced_ticks) = {
                     let c = &mut state.api_control;
-                    (c.paused, c.speed, c.take_ticks(API_TICKS_PER_ROUND))
+                    let ticks = c.take_ticks(crate::timestep::MAX_REQUESTED_TICKS_PER_FRAME);
+                    (c.paused, c.speed, ticks)
                 };
                 #[cfg(not(feature = "api"))]
                 let (sim_paused, sim_speed, forced_ticks) = (false, 1.0f32, 0u64);

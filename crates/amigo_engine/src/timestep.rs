@@ -39,6 +39,10 @@ pub const MAX_FRAME_TIME: f64 = 0.25;
 /// second bound keeps a single frame's update cost predictable.
 pub const MAX_TICKS_PER_FRAME: u32 = 8;
 
+/// Maximum ticks one frame runs because the API asked for them. The caller
+/// keeps the rest of a bigger request for the next frames.
+pub const MAX_REQUESTED_TICKS_PER_FRAME: u64 = MAX_TICKS_PER_FRAME as u64 * 4;
+
 /// Decide how many ticks to run this frame.
 ///
 /// * `dt` — seconds since the last frame, uncapped.
@@ -86,7 +90,7 @@ pub fn tick_budget(
 
     TickBudget {
         from_time,
-        forced: requested.min(MAX_TICKS_PER_FRAME as u64 * 4) as u32,
+        forced: requested.min(MAX_REQUESTED_TICKS_PER_FRAME) as u32,
         accumulator,
         alpha: (accumulator / tick_duration) as f32,
     }

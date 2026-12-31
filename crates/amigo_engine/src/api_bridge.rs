@@ -414,6 +414,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_window_runs_a_big_tick_request_over_several_frames() {
+        use crate::timestep::{MAX_REQUESTED_TICKS_PER_FRAME, tick_budget};
+        let mut control = ApiControl::default();
+        control.request_ticks(100);
+        let mut ran = 0;
+        for _ in 0..10 {
+            let taken = control.take_ticks(MAX_REQUESTED_TICKS_PER_FRAME);
+            ran += tick_budget(0.0, 0.0, 1.0 / 60.0, 1.0, true, taken).forced;
+        }
+        assert_eq!(ran, 100);
+    }
+
+    #[test]
     fn a_big_tick_request_is_taken_in_rounds() {
         let mut control = ApiControl::default();
         control.request_ticks(25);
