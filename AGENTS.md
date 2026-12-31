@@ -20,9 +20,8 @@ build script, which looks like a Rust error but is not:
 ./scripts/install-system-deps.sh
 ```
 
-That script is also wired to a `SessionStart` hook in `.claude/settings.json`,
-so a fresh session installs them automatically. Keep its package list in sync
-with `.github/actions/install-system-deps/action.yml`,
+A `SessionStart` hook (`.claude/settings.json`) runs it in Claude Code. Keep its
+package list in sync with `.github/actions/install-system-deps/action.yml`,
 `docs/wiki/Installation.md`, and `CONTRIBUTING.md`.
 
 There is no GPU in a typical cloud session. Anything that opens a window
@@ -31,39 +30,28 @@ engine over JSON-RPC, or assert on the CPU-side draw lists.
 
 ## The gate
 
-CI runs the `justfile` recipes, not copies of them, so `just ci` reproduces
-CI exactly. `just` may not be installed; the recipes are then run
-individually:
+CI runs the `justfile` recipes, not copies of them, so `just ci` (or
+`node .agents/skills/qa/scripts/gates.mjs full`, which needs no `just`)
+reproduces its Linux jobs. Both need `cargo-hack`. The parts that catch what
+`cargo test` does not: `clippy-features` (every crate once per feature, then
+all), `test-features`, `doc` with `-D warnings`, and `templates`, which
+scaffolds and type-checks a project from every `amigo new` template.
 
-```sh
-cargo fmt --all -- --check
-cargo check --workspace
-cargo clippy --workspace --all-targets -- -D warnings   # warnings are errors
-cargo test --workspace
-```
-
-Plus, before pushing, the rest of `just ci`: `clippy-features` (every crate
-once per feature via cargo-hack, then `--all-features`), `test-features`,
-`test-doc` (doc tests of every library crate), and `doc` (rustdoc for every
-library crate with `RUSTDOCFLAGS="-D warnings"`). Feature combinations break
-in ways the default build does not. CI also runs `cargo deny check`
-(advisories, licenses, sources; see `deny.toml`) and the tests on Windows and
-macOS.
-
-The full matrix fills the disk of a cloud session quickly; set
-`CARGO_INCREMENTAL=0` there and delete `target/debug/incremental` if a build
-dies with "No space left on device".
+Only CI runs `cargo deny check`, the tests on Windows and macOS, the check
+against the MSRV and the comparison of `crates/amigo_render/src/theme.rs` with
+amigo-labs/website, which generates it.
 
 ## Layout
 
 ```
-crates/     19 library crates, all prefixed amigo_
+crates/     the library crates, all prefixed amigo_
 tools/      amigo_cli (the `amigo` binary), amigo_mcp, amigo_artgen,
             amigo_audiogen, amigo_comfyui
-examples/   11 runnable demos, each a workspace member
+examples/   runnable demos, each a workspace member
 docs/specs/ per-module specifications; docs/specs/index.md is the overview
             (feature specs with acceptance criteria sit at its top level)
-.agents/    agent skills (mirrored to .claude/skills), gates.json, sync.mjs
+docs/audit/ findings of the last audit that are still open; look here before
+            hunting for bugs, and remove an entry in the commit that fixes it
 docs/adrs/  architecture decisions
 docs/wiki/  published to the GitHub wiki by .github/workflows/wiki-sync.yml
 ```
@@ -96,23 +84,15 @@ system, and one module per game type).
 
 ## Specs and ADRs
 
-A spec's own frontmatter (`status:`) is the source of truth for its state;
-`docs/specs/index.md` carries a summary table that has drifted before — when
-they disagree, trust the spec file and fix the table. `status: done` in this
-repo has historically meant "the types exist", which is not the same as
-"wired into the engine": check for actual call sites before believing a
-feature works end to end.
+A spec's own frontmatter (`status:`) is the source of truth for its state; the
+table in `docs/specs/index.md` repeats it and has drifted before, so change both
+together. `done` is meant to say "reachable from a game" and `partial` "the types
+exist", but older specs were marked `done` with only the types there: look for
+call sites before believing a feature works end to end.
 
-New features follow the shared spec workflow from
-[amigo-labs/skills](https://github.com/amigo-labs/skills): a feature spec
-`docs/specs/<name>.md` with acceptance criteria (`spec`), built test-first
-(`spec-build`), accepted against a full gate run (`spec-check`); bugs with
-`spec-fix`, the gates with `qa`. The rules are the managed block
-"Spec-driven workflow" at the end of this file, the project facts the skills
-rely on the "Spec workflow profile". Skills live in `.agents/skills/` (every
-agent) and are mirrored to `.claude/skills/` for Claude Code; `node
-.agents/sync.mjs` updates them. The module specs in the subfolders of
-`docs/specs/` stay design specs; an architectural change gets an ADR.
+The module specs in the subfolders of `docs/specs/` are design specs without
+acceptance criteria; feature specs sit at its top level. An architectural change
+gets an ADR.
 
 ## Adding a crate
 
@@ -131,9 +111,6 @@ adds to this list when a loop surprised it.
   formatter, so `style == style` is false even for two `Style::default()`.
   Compare `visuals`, `text_styles` and `spacing`
   (`amigo_render::egui_theme::shows`).
-- **A headless egui frame must clear its texture delta.** `ctx.run_ui` in a
-  test returns the font atlas as a `TexturesDelta`, which panics on drop when
-  nothing applied it: `output.textures_delta.clear()`.
 - **egui 0.37 fills windows, menus and popups from one field**
   (`Visuals::window_fill`) and outlines buttons, text fields and checkboxes
   at rest from one (`widgets.inactive.bg_stroke`); per-widget styles are
@@ -143,17 +120,18 @@ adds to this list when a loop surprised it.
   dependency turns it on. A dependency bump that compiles can still leave the
   editor unreadable (`the_editor_context_can_draw_its_labels`).
 - **egui 0.37 asserts that a `TexturesDelta` is empty when dropped** (debug
-  builds only). Apply `set` and `free`, then `clear()` it, in the real render
-  path as well as in tests.
+  builds only), and `ctx.run_ui` returns one with the font atlas even in a
+  headless test. Apply `set` and `free` where there is a renderer, then
+  `output.textures_delta.clear()`.
 - **The Windows runner checks text files out with CRLF.** A test that reads a
   source file and compares text with `\n` passes on Linux and fails only in
   the Windows job: normalise `\r\n` after reading
   (`crates/amigo_render/tests/editor_feature.rs`), and pin generated files to
   LF in `.gitattributes`.
 - **The full gates need about 5 GB of disk without debug info, and far more
-  with it** (the dev profile keeps it; a few test builds alone reached
-  8 GB). On a small disk set `CARGO_PROFILE_DEV_DEBUG=0
-  CARGO_PROFILE_TEST_DEBUG=0` next to `CARGO_INCREMENTAL=0` for the run.
+  with it.** On a small disk run them with `CARGO_INCREMENTAL=0
+  CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0`. A build that dies with
+  "No space left on device" is not a code failure.
 - **macOS and Windows runners ignore case in file names.** Looking up
   `pincel` finds a file named `Pincel` there and returns the path in the
   spelling that was asked for, so a test comparing paths letter by letter
@@ -165,8 +143,12 @@ adds to this list when a loop surprised it.
   `amigo_editor/egui` (pulled in by `amigo_engine/editor`). Before a commit
   that touches the editor UI, also run `cargo clippy -p amigo_editor -p
   amigo_engine --features amigo_engine/editor --all-targets -- -D warnings`;
-  the full gates cover it via cargo-hack (install it with `cargo install
-  cargo-hack --locked` if the gate goes red in 0.1 s).
+  the full gates cover it via cargo-hack (a gate that goes red in 0.1 s means
+  it is missing: `cargo install cargo-hack --locked`).
+- **Some tests hide behind features.** `cargo test -p amigo_core` skips the
+  tower-defense modules (`td`), `amigo_scene` its hierarchical scenes, and
+  `amigo_engine` its API tests (`api`): a run that says ok may not have
+  compiled the test you wrote. Add `--all-features` and look for its name.
 - **Reading the editor UI through accesskit:** plain text carries its words
   as the node's `value`, widgets as its `label`; a label and its text run
   both carry them; and the node map is not in screen order. Tests that
@@ -218,8 +200,8 @@ The project facts the shared spec skills (`spec`, `spec-build`, `spec-check`,
   anything in `amigo_engine::prelude`, f32 in simulation state, new `unsafe`,
   a test that would have to be disabled, a decision that needs an ADR, an AC
   that turns out wrong.
-- **Sizing** — one session builds about one M task (3–6 files, ~400 changed
-  lines); a bigger feature is split into several specs.
+- **Sizing** — one spec and its pull request stay reviewable: about 400 changed
+  lines; a bigger feature is split into several specs.
 - **Commits** — Conventional Commits, one concept per commit, scopes by area:
   `core`, `engine`, `render`, `audio`, `input`, `net`, `assets`, `ui`,
   `editor`, `cli`, `mcp`, `specs`, `deps`, …. Example: `feat(render): add a
