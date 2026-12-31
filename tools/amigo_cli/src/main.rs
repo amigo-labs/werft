@@ -1233,6 +1233,55 @@ fn cmd_mcp_server(args: &[String]) {
     }
 }
 
+/// The MCP config with the Amigo servers in it. Everything else in an
+/// `existing` config stays; one that cannot be read is an error, because
+/// writing over it would lose the user's other servers and settings.
+fn merge_mcp_config(existing: Option<&str>, port: u16) -> Result<String, String> {
+    let json = mcp_config_json(port);
+    let Some(existing) = existing else {
+        return Ok(json);
+    };
+    let mut doc: serde_json::Value =
+        serde_json::from_str(existing).map_err(|e| format!("not valid JSON ({e})"))?;
+    let mut ours: serde_json::Value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+    let servers = doc
+        .as_object_mut()
+        .ok_or("not a JSON object")?
+        .entry("mcpServers")
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()
+        .ok_or("`mcpServers` is not an object")?;
+    if let Some(ours) = ours["mcpServers"].as_object_mut() {
+        servers.append(ours);
+    }
+    Ok(serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())? + "\n")
+}
+
+/// Put the Amigo servers into the config at `path`, replacing the file in one
+/// step so a crash never leaves half of it.
+fn write_mcp_config(path: &Path, port: u16) -> Result<(), String> {
+    let existing = match std::fs::read_to_string(path) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.to_string()),
+    };
+    let merged = merge_mcp_config(existing.as_deref(), port)?;
+    if existing.is_none() {
+        return std::fs::write(path, merged).map_err(|e| e.to_string());
+    }
+    // Through a link to the real file; the copy keeps its permissions.
+    let target = path.canonicalize().map_err(|e| e.to_string())?;
+    let mut staged = target.clone().into_os_string();
+    staged.push(".amigo-tmp");
+    std::fs::copy(&target, &staged)
+        .and_then(|_| std::fs::write(&staged, merged))
+        .and_then(|()| std::fs::rename(&staged, &target))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&staged);
+            e.to_string()
+        })
+}
+
 fn cmd_connect(args: &[String]) {
     let global = args.iter().any(|a| a == "--global");
 
@@ -1243,72 +1292,31 @@ fn cmd_connect(args: &[String]) {
             load_manifest().map(|m| m.dev.api_port).unwrap_or(9999)
         });
 
-    let json = mcp_config_json(port);
-
-    if global {
+    let path = if global {
+        // Where Claude Code keeps the servers of the user scope.
         let home = std::env::var("HOME")
             .or_else(|_| std::env::var("USERPROFILE"))
             .unwrap_or_else(|_| {
                 eprintln!("Could not determine home directory.");
                 process::exit(1);
             });
+        PathBuf::from(home).join(".claude.json")
+    } else {
+        PathBuf::from(".mcp.json")
+    };
 
-        let claude_dir = PathBuf::from(&home).join(".claude");
-        std::fs::create_dir_all(&claude_dir).unwrap_or_else(|e| {
-            eprintln!("Failed to create {}: {e}", claude_dir.display());
-            process::exit(1);
-        });
+    if let Err(e) = write_mcp_config(&path, port) {
+        eprintln!("{}: {e}. Nothing was changed.", path.display());
+        process::exit(1);
+    }
 
-        let config_path = claude_dir.join("claude_code_config.json");
-
-        // Merge with existing config if it already has other keys
-        let merged = if config_path.exists() {
-            if let Ok(existing) = std::fs::read_to_string(&config_path) {
-                if let Ok(mut doc) = serde_json::from_str::<serde_json::Value>(&existing) {
-                    let new: serde_json::Value = serde_json::from_str(&json).unwrap();
-                    if let Some(servers) = new.get("mcpServers") {
-                        doc.as_object_mut()
-                            .unwrap()
-                            .insert("mcpServers".to_string(), servers.clone());
-                    }
-                    serde_json::to_string_pretty(&doc).unwrap() + "\n"
-                } else {
-                    json.clone()
-                }
-            } else {
-                json.clone()
-            }
-        } else {
-            json.clone()
-        };
-
-        std::fs::write(&config_path, &merged).unwrap_or_else(|e| {
-            eprintln!("Failed to write {}: {e}", config_path.display());
-            process::exit(1);
-        });
-
-        println!("Wrote MCP config to {}", config_path.display());
+    println!(
+        "Wrote the Amigo MCP servers to {} (port {port})",
+        path.display()
+    );
+    if global {
         println!("Claude Code will discover Amigo MCP servers in all projects.");
     } else {
-        let mcp_path = Path::new(".mcp.json");
-
-        if mcp_path.exists() {
-            eprintln!(".mcp.json already exists. Overwrite? [y/N] ");
-            let mut input = String::new();
-            if std::io::stdin().read_line(&mut input).is_ok()
-                && !input.trim().eq_ignore_ascii_case("y")
-            {
-                eprintln!("Aborted.");
-                process::exit(0);
-            }
-        }
-
-        std::fs::write(mcp_path, &json).unwrap_or_else(|e| {
-            eprintln!("Failed to write .mcp.json: {e}");
-            process::exit(1);
-        });
-
-        println!("Wrote .mcp.json (port {port})");
         println!("Claude Code will discover Amigo MCP servers in this directory.");
     }
 
@@ -2108,7 +2116,7 @@ const PRESET_NAMES: &[&str] = &[
 
 #[cfg(test)]
 mod tests {
-    use super::{stage_release, validate_project_name};
+    use super::{merge_mcp_config, stage_release, validate_project_name};
 
     #[test]
     fn a_staged_release_holds_the_binary_assets_and_config() {
@@ -2186,5 +2194,29 @@ mod tests {
         ] {
             assert!(validate_project_name(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn connecting_keeps_the_other_mcp_servers_and_settings() {
+        let existing = r#"{"theme": "dark", "mcpServers": {
+            "github": {"command": "gh-mcp"},
+            "amigo": {"command": "old"}
+        }}"#;
+        let merged = merge_mcp_config(Some(existing), 1234).unwrap();
+        let merged: serde_json::Value = serde_json::from_str(&merged).unwrap();
+        assert_eq!(merged["theme"], "dark");
+        assert_eq!(merged["mcpServers"]["github"]["command"], "gh-mcp");
+        assert_eq!(merged["mcpServers"]["amigo"]["args"][2], "1234");
+    }
+
+    #[test]
+    fn connecting_refuses_a_config_it_cannot_read() {
+        for broken in ["{oops", "[]", r#"{"mcpServers": 3}"#] {
+            assert!(merge_mcp_config(Some(broken), 9999).is_err(), "{broken}");
+        }
+        assert_eq!(
+            merge_mcp_config(None, 9999).unwrap(),
+            super::mcp_config_json(9999)
+        );
     }
 }

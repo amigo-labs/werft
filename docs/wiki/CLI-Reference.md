@@ -81,8 +81,8 @@ See [Audio Pipeline](Audio-Pipeline) for details.
 
 | Command | Description |
 |---------|-------------|
-| `amigo connect` | Write `.mcp.json` in current directory |
-| `amigo connect --global` | Write to `~/.claude/claude_code_config.json` |
+| `amigo connect` | Add the Amigo servers to `.mcp.json` in the current directory |
+| `amigo connect --global` | Add them to `~/.claude.json` (all projects) |
 | `amigo connect --port PORT` | Use custom engine API port |
 | `amigo mcp-server [--host H] [--port P]` | Run the MCP stdio bridge to the engine API |
 

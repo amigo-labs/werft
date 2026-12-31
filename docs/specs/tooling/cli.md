@@ -282,10 +282,11 @@ Displays project name, version, engine version, virtual resolution, start scene,
 
 Writes an MCP server configuration file so Claude Code auto-discovers the Amigo MCP servers.
 
-1. Without `--global`: writes `.mcp.json` in the current directory. Prompts before overwriting an existing file.
-2. With `--global`: writes to `~/.claude/claude_code_config.json`. Merges with existing config (preserving other keys).
+1. Without `--global`: writes `.mcp.json` in the current directory.
+2. With `--global`: writes to `~/.claude.json`, where Claude Code keeps user-wide servers.
 3. `--port PORT` overrides the engine API port (default: reads from `amigo.toml` `[dev].api_port`, falling back to 9999).
 4. Configures three MCP servers: `amigo` (engine control), `amigo-artgen` (pixel art), `amigo-audiogen` (audio generation).
+5. An existing file keeps its other servers and keys. One that is not valid JSON is left alone and reported.
 
 ### `amigo setup`
 

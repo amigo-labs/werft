@@ -148,7 +148,7 @@ pub struct GameState {
 Three MCP servers configured via JSON:
 
 ```json
-// ~/.claude/claude_code_config.json
+// ~/.claude.json
 {
   "mcpServers": {
     "amigo": {
