@@ -283,8 +283,9 @@ impl ModManager {
         let idx = self.find_mod(name)?;
         self.discovered[idx].active = false;
 
-        // Find and deactivate mods that depend on this one
-        let mut cascaded = Vec::new();
+        // Find and deactivate mods that depend on this one, directly or
+        // through another one that goes with it
+        let mut cascaded: Vec<String> = Vec::new();
         loop {
             let mut found = false;
             for i in 0..self.discovered.len() {
@@ -294,7 +295,8 @@ impl ModManager {
                 if self.discovered[i]
                     .manifest
                     .dependencies
-                    .contains(&name.to_string())
+                    .iter()
+                    .any(|dep| dep == name || cascaded.contains(dep))
                 {
                     self.discovered[i].active = false;
                     cascaded.push(self.discovered[i].manifest.name.clone());
@@ -336,7 +338,13 @@ impl ModManager {
             }
         }
 
-        // Kahn's algorithm
+        // Kahn's algorithm. Among the mods whose dependencies are all loaded,
+        // the lowest priority goes first, then the name. (Sorting the finished
+        // order by priority would put a mod before its own dependency.)
+        let rank = |i: usize| {
+            let manifest = &self.discovered[active[i]].manifest;
+            (manifest.priority, manifest.name.as_str())
+        };
         let mut queue: Vec<usize> = in_degree
             .iter()
             .enumerate()
@@ -345,7 +353,8 @@ impl ModManager {
             .collect();
         let mut order = Vec::new();
 
-        while let Some(node) = queue.pop() {
+        while let Some(at) = (0..queue.len()).min_by_key(|&at| rank(queue[at])) {
+            let node = queue.swap_remove(at);
             order.push(node);
             for &next in &adj[node] {
                 in_degree[next] -= 1;
@@ -363,18 +372,6 @@ impl ModManager {
                 .collect();
             return Err(ModError::CircularDependency { cycle });
         }
-
-        // Sort within dependency tiers by priority then name
-        order.sort_by(|&a, &b| {
-            let pa = self.discovered[active[a]].manifest.priority;
-            let pb = self.discovered[active[b]].manifest.priority;
-            pa.cmp(&pb).then_with(|| {
-                self.discovered[active[a]]
-                    .manifest
-                    .name
-                    .cmp(&self.discovered[active[b]].manifest.name)
-            })
-        });
 
         self.load_order = order.into_iter().map(|i| active[i]).collect();
         Ok(())
@@ -675,5 +672,46 @@ priority = 10
         let mut mgr = ModManager::new(PathBuf::from("/nonexistent/mods"), "0.1.0");
         let count = mgr.discover().unwrap();
         assert_eq!(count, 0); // No error, just no mods
+    }
+
+    fn write_dependent(mods_path: &Path, name: &str, priority: i32, deps: &str) {
+        write_mod(
+            mods_path,
+            name,
+            &format!(
+                "name = \"{name}\"\nversion = \"1.0.0\"\nauthor = \"Test\"\n\
+                 engine_version = \"*\"\npriority = {priority}\ndependencies = [{deps}]\n"
+            ),
+        );
+    }
+
+    #[test]
+    fn a_dependency_loads_before_a_mod_with_a_lower_priority() {
+        let mods_path = setup_mods_dir();
+        write_dependent(&mods_path, "library", 10, "");
+        write_dependent(&mods_path, "addon", 0, "\"library\"");
+        write_dependent(&mods_path, "early", 5, "");
+        let mut mgr = ModManager::new(mods_path, "0.1.0");
+        mgr.discover().unwrap();
+        for name in ["library", "addon", "early"] {
+            mgr.activate(name).unwrap();
+        }
+        mgr.compute_load_order().unwrap();
+        assert_eq!(mgr.load_order(), ["early", "library", "addon"]);
+    }
+
+    #[test]
+    fn deactivating_a_mod_reaches_indirect_dependents() {
+        let mods_path = setup_mods_dir();
+        write_dependent(&mods_path, "a", 0, "");
+        write_dependent(&mods_path, "b", 0, "\"a\"");
+        write_dependent(&mods_path, "c", 0, "\"b\"");
+        let mut mgr = ModManager::new(mods_path, "0.1.0");
+        mgr.discover().unwrap();
+        for name in ["a", "b", "c"] {
+            mgr.activate(name).unwrap();
+        }
+        assert_eq!(mgr.deactivate("a").unwrap(), ["b", "c"]);
+        assert!(!mgr.is_active("c"));
     }
 }
