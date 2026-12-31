@@ -152,8 +152,10 @@ impl TdGameState {
                     None => return CommandResult::Failed("unknown tower type".into()),
                 };
 
-                let tier = &def.tiers[0];
-                let cost = tier.cost as i32;
+                let Some(tier) = def.tiers.first() else {
+                    return CommandResult::Failed("tower type has no tiers".into());
+                };
+                let cost = gold_cost(tier.cost);
 
                 if !self.economy.can_afford(cost) {
                     return CommandResult::Failed("not enough gold".into());
@@ -205,7 +207,7 @@ impl TdGameState {
                             return CommandResult::Failed("max tier".into());
                         }
                         let next_tier = instance.current_tier + 1;
-                        let cost = def.tiers[next_tier].cost as i32;
+                        let cost = gold_cost(def.tiers[next_tier].cost);
                         if !self.economy.try_spend(
                             cost,
                             crate::economy::TransactionKind::TowerUpgrade {
@@ -270,6 +272,9 @@ impl TdGameState {
             }
 
             GameCommand::SetSpeed { multiplier } => {
+                if multiplier.is_nan() {
+                    return CommandResult::Failed("speed is not a number".into());
+                }
                 self.speed_multiplier = multiplier.clamp(0.5, 3.0);
                 CommandResult::Ok
             }
@@ -369,6 +374,12 @@ pub enum CommandResult {
     WaveStarted {
         wave: usize,
     },
+}
+
+/// A price in the economy's `i32` gold. A plain cast would turn a price
+/// beyond `i32::MAX` into a negative one, which pays the player.
+fn gold_cost(cost: u32) -> i32 {
+    i32::try_from(cost).unwrap_or(i32::MAX)
 }
 
 impl CommandResult {
@@ -552,5 +563,33 @@ mod tests {
         assert_eq!(snap.gold, 100);
         assert_eq!(snap.lives, 20);
         assert_eq!(snap.tower_count, 3);
+    }
+
+    #[test]
+    fn a_tower_without_tiers_or_with_a_huge_price_is_refused() {
+        let mut state = TdGameState::new(200, 20, Vec::new(), Vec::new());
+        let place = GameCommand::PlaceTower {
+            pos: (0, 0),
+            tower_type: 1,
+        };
+        let mut defs = test_defs();
+        defs[0].tiers[0].cost = u32::MAX;
+        let result = state.execute_command(&place, &defs, &mut Vec::new());
+        assert!(!result.is_ok(), "a price beyond i32 used to pay the player");
+        assert_eq!(state.economy.gold, 200);
+
+        defs[0].tiers.clear();
+        let result = state.execute_command(&place, &defs, &mut Vec::new());
+        assert!(!result.is_ok());
+    }
+
+    #[test]
+    fn a_speed_that_is_not_a_number_is_refused() {
+        let mut state = TdGameState::new(200, 20, Vec::new(), Vec::new());
+        let set = GameCommand::SetSpeed {
+            multiplier: f32::NAN,
+        };
+        assert!(!state.execute_command(&set, &[], &mut Vec::new()).is_ok());
+        assert_eq!(state.speed_multiplier, 1.0);
     }
 }
