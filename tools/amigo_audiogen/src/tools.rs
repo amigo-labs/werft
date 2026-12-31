@@ -64,6 +64,8 @@ fn parse_comfy_url(url: &str) -> ComfyUiConfig {
         .strip_prefix("http://")
         .or_else(|| url.strip_prefix("https://"))
         .unwrap_or(url);
+    // Only the address counts, not a trailing slash or path.
+    let stripped = stripped.split('/').next().unwrap_or(stripped);
 
     let (host, port) = if let Some((h, p)) = stripped.split_once(':') {
         (h.to_string(), p.parse().unwrap_or(8188))
@@ -2664,6 +2666,14 @@ mod tests {
         let cfg = parse_comfy_url("http://myhost:9000");
         assert_eq!(cfg.host, "myhost");
         assert_eq!(cfg.port, 9000);
+    }
+
+    #[test]
+    fn parse_comfy_url_ignores_a_trailing_slash() {
+        let cfg = parse_comfy_url("http://myhost:9000/");
+        assert_eq!((cfg.host.as_str(), cfg.port), ("myhost", 9000));
+        let cfg = parse_comfy_url("myhost/");
+        assert_eq!((cfg.host.as_str(), cfg.port), ("myhost", 8188));
     }
 
     // ── Style CRUD dispatch ─────────────────────────────────────

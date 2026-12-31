@@ -90,7 +90,7 @@ fn main() {
             Err(e) => {
                 let resp = JsonRpcResponse {
                     jsonrpc: "2.0".into(),
-                    id: None,
+                    id: Some(serde_json::Value::Null),
                     result: None,
                     error: Some(JsonRpcError {
                         code: -32700,
@@ -102,6 +102,11 @@ fn main() {
                 continue;
             }
         };
+
+        // A message without an id is a notification and gets no answer.
+        if request.id.is_none() {
+            continue;
+        }
 
         let response = handle_request(&mut server, &request);
         let _ = writeln!(stdout, "{}", serde_json::to_string(&response).unwrap());
@@ -124,8 +129,7 @@ fn handle_request(server: &mut ArtgenServer, req: &JsonRpcRequest) -> JsonRpcRes
             })),
             error: None,
         },
-        // Sent as a notification after `initialize`; acknowledge instead of
-        // answering with -32601 (same handling as amigo-audiogen).
+        // Normally a notification, which `main` does not answer.
         "initialized" | "notifications/initialized" => JsonRpcResponse {
             jsonrpc: "2.0".into(),
             id: req.id.clone(),
@@ -211,6 +215,8 @@ fn parse_comfy_url(url: &str) -> ComfyUiConfig {
         .strip_prefix("http://")
         .or_else(|| url.strip_prefix("https://"))
         .unwrap_or(url);
+    // Only the address counts, not a trailing slash or path.
+    let stripped = stripped.split('/').next().unwrap_or(stripped);
 
     let (host, port) = if let Some((h, p)) = stripped.split_once(':') {
         (h.to_string(), p.parse().unwrap_or(8188))
@@ -219,4 +225,17 @@ fn parse_comfy_url(url: &str) -> ComfyUiConfig {
     };
 
     ComfyUiConfig { host, port }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_comfy_url;
+
+    #[test]
+    fn parse_comfy_url_ignores_a_trailing_slash() {
+        let cfg = parse_comfy_url("http://myhost:9000/");
+        assert_eq!((cfg.host.as_str(), cfg.port), ("myhost", 9000));
+        let cfg = parse_comfy_url("myhost/");
+        assert_eq!((cfg.host.as_str(), cfg.port), ("myhost", 8188));
+    }
 }

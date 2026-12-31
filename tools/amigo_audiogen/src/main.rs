@@ -86,7 +86,7 @@ fn main() {
             Err(e) => {
                 let resp = JsonRpcResponse {
                     jsonrpc: "2.0".into(),
-                    id: None,
+                    id: Some(serde_json::Value::Null),
                     result: None,
                     error: Some(JsonRpcError {
                         code: -32700,
@@ -98,6 +98,11 @@ fn main() {
                 continue;
             }
         };
+
+        // A message without an id is a notification and gets no answer.
+        if request.id.is_none() {
+            continue;
+        }
 
         let response = handle_request(&request, &mut comfyui, &project_dir);
         let _ = writeln!(stdout, "{}", serde_json::to_string(&response).unwrap());
