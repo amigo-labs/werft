@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -108,7 +109,8 @@ pub struct SaveManager {
     /// Overrides the platform save directory (tests, portable installs).
     base_dir: Option<PathBuf>,
     /// Index that rotates through autosave slots (1-based slot ids).
-    next_autosave_index: u32,
+    /// `None` until the first autosave of this session.
+    next_autosave_index: Option<u32>,
     /// Accumulated elapsed time since last autosave (seconds).
     time_since_autosave: f64,
 }
@@ -119,7 +121,7 @@ impl SaveManager {
         Self {
             config,
             base_dir: None,
-            next_autosave_index: 0,
+            next_autosave_index: None,
             time_since_autosave: 0.0,
         }
     }
@@ -217,44 +219,51 @@ impl SaveManager {
             Err(_) => return slots,
         };
 
-        for entry in entries.flatten() {
-            let path = entry.path();
-            // Only `slot_<n>`: the `.tmp` and `.old` directories of a save in
-            // progress hold copies of the same slot.
-            let is_slot = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .and_then(|n| n.strip_prefix("slot_"))
-                .is_some_and(|n| n.parse::<u32>().is_ok());
-            if !path.is_dir() || !is_slot {
-                continue;
-            }
-            let meta_path = path.join("meta.json");
-            if !meta_path.exists() {
-                continue;
-            }
-            if let Ok(bytes) = fs::read(&meta_path)
-                && let Ok(info) = serde_json::from_slice::<SlotInfo>(&bytes)
-            {
-                slots.push(info);
-            }
+        let read_info = |dir: PathBuf| -> Option<SlotInfo> {
+            serde_json::from_slice(&fs::read(dir.join("meta.json")).ok()?).ok()
+        };
+        // `slot_<n>`, or `slot_<n>.old` where an interrupted save left only
+        // that: `load` finds it there, so it has to be on the list.
+        let ids: BTreeSet<u32> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name();
+                let id = name.to_str()?.strip_prefix("slot_")?;
+                id.strip_suffix(".old").unwrap_or(id).parse().ok()
+            })
+            .collect();
+        for id in ids {
+            slots.extend(
+                read_info(self.slot_dir(id)).or_else(|| read_info(self.previous_slot_dir(id))),
+            );
         }
-
-        slots.sort_by_key(|s| s.slot_id);
         slots
     }
 
     /// Delete a save slot and its directory.
     pub fn delete_slot(&self, slot: u32) -> Result<(), SaveError> {
         let dir = self.slot_dir(slot);
-        if !dir.exists() {
+        let previous = self.previous_slot_dir(slot);
+        if !dir.exists() && !previous.exists() {
             return Err(SaveError::SlotNotFound(slot));
         }
-        fs::remove_dir_all(&dir)?;
-        // A leftover from an interrupted save would otherwise come back as
-        // the slot's contents on the next load.
-        let _ = fs::remove_dir_all(self.previous_slot_dir(slot));
+        // The leftover of an interrupted save goes first: it would otherwise
+        // come back as the slot's contents on the next load.
+        for path in [previous, dir] {
+            if path.exists() {
+                fs::remove_dir_all(&path)?;
+            }
+        }
         Ok(())
+    }
+
+    /// Move an unreadable slot to `slot_N.damaged`, out of the way of the
+    /// next save. Returns where it went.
+    pub(crate) fn set_aside(&self, slot: u32) -> std::io::Result<PathBuf> {
+        let kept = self.save_dir().join(format!("slot_{slot}.damaged"));
+        let _ = fs::remove_dir_all(&kept);
+        fs::rename(self.slot_dir(slot), &kept)?;
+        Ok(kept)
     }
 
     /// Quicksave into slot 0.
@@ -278,8 +287,10 @@ impl SaveManager {
         if self.config.autosave_slots == 0 {
             return Err(SaveError::SlotNotFound(self.config.max_slots + 1));
         }
-        let index = self.next_autosave_index % self.config.autosave_slots;
-        self.next_autosave_index = (index + 1) % self.config.autosave_slots;
+        let index = self
+            .next_autosave_index
+            .unwrap_or_else(|| self.oldest_autosave_index());
+        self.next_autosave_index = Some((index + 1) % self.config.autosave_slots);
         self.time_since_autosave = 0.0;
 
         // Autosave slots live beyond the normal slot range.
@@ -287,6 +298,18 @@ impl SaveManager {
         let label = format!("Autosave {}", index + 1);
         self.save_internal(slot, &label, data, play_time, true)?;
         Ok(slot)
+    }
+
+    /// Where the rotation goes on after a restart: the first autosave slot
+    /// that is free, otherwise the one written longest ago.
+    fn oldest_autosave_index(&self) -> u32 {
+        let slots = self.list_slots();
+        (0..self.config.autosave_slots)
+            .min_by_key(|index| {
+                let id = self.config.max_slots + 1 + index;
+                slots.iter().find(|s| s.slot_id == id).map(|s| s.timestamp)
+            })
+            .unwrap_or(0)
     }
 
     /// Returns `true` when enough time has passed for an autosave.
@@ -608,8 +631,8 @@ mod tests {
         fs::create_dir_all(tmp.join("slot_2.tmp")).unwrap();
         fs::write(tmp.join("slot_2.tmp/data.json"), b"{\"lev").unwrap();
         assert_eq!(mgr.load::<FakeState>(2).unwrap(), old);
-        // The leftovers are not listed as extra slots.
-        assert!(mgr.list_slots().is_empty());
+        // One slot in the list: the save that load() just found.
+        assert_eq!(mgr.list_slots().len(), 1);
 
         // A crash halfway through writing data.json in place, the old way:
         // the slot is corrupt, and the surviving .old copy is used.
@@ -696,5 +719,43 @@ mod tests {
         assert_eq!(sanitize_app_name("my-game_2"), "my-game_2");
         assert_eq!(sanitize_app_name("  "), "amigo_game");
         assert_eq!(sanitize_app_name("..."), "amigo_game");
+    }
+
+    #[test]
+    fn autosave_after_a_restart_keeps_the_newest_one() {
+        let tmp = temp_test_dir();
+        let mut mgr = manager_in(&tmp);
+        assert_eq!(mgr.autosave(&1u32, 0.0).unwrap(), 6);
+        assert_eq!(mgr.autosave(&2u32, 0.0).unwrap(), 7);
+        assert_eq!(mgr.autosave(&3u32, 0.0).unwrap(), 6);
+        // Timestamps have a resolution of one second; make slot 6 the newer.
+        let meta = tmp.join("slot_6/meta.json");
+        let mut info: SlotInfo = serde_json::from_slice(&fs::read(&meta).unwrap()).unwrap();
+        info.timestamp += 10;
+        fs::write(&meta, serde_json::to_vec(&info).unwrap()).unwrap();
+
+        // The game is started again: the rotation goes on with the older slot.
+        let mut mgr = manager_in(&tmp);
+        assert_eq!(mgr.autosave(&4u32, 0.0).unwrap(), 7);
+        assert_eq!(mgr.load::<u32>(6).unwrap(), 3);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn a_slot_left_as_old_by_a_crash_is_listed_and_can_be_deleted() {
+        let tmp = temp_test_dir();
+        let mgr = manager_in(&tmp);
+        mgr.save(2, "tower", &7u32, 0.0).unwrap();
+        fs::rename(tmp.join("slot_2"), tmp.join("slot_2.old")).unwrap();
+
+        let slots = mgr.list_slots();
+        assert_eq!(slots.len(), 1, "load() finds this save, so the menu must");
+        assert_eq!((slots[0].slot_id, slots[0].label.as_str()), (2, "tower"));
+
+        mgr.delete_slot(2).unwrap();
+        assert!(mgr.load::<u32>(2).is_err());
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }
