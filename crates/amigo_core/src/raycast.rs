@@ -114,13 +114,16 @@ pub fn raycast_tiles(
     };
     let mut distance = Fix::ZERO;
     let at = |t: Fix| origin + dir * t;
+    // Whether the last step crossed a vertical border. The ray starts inside
+    // a tile, where the nearer border has to do.
+    let mut crossed_x = t_max_x < t_max_y;
 
     // DDA loop
     while distance <= max_distance {
         let block = tiles.tile_at(tile_x, tile_y);
         if block == TileBlock::Solid {
             // Normal points back toward the ray origin
-            let normal = if t_max_x < t_max_y {
+            let normal = if crossed_x {
                 SimVec2::from_num(-step_x, 0)
             } else {
                 SimVec2::from_num(0, -step_y)
@@ -148,18 +151,39 @@ pub fn raycast_tiles(
             right_height,
         } = block
         {
-            // Interpolate slope height at the ray's x position within the tile
             let tile_left = Fix::saturating_from_num(tile_x).saturating_mul(tile_size);
-            let local_x = at(distance).x - tile_left;
-            let frac = local_x.saturating_div(tile_size).clamp(Fix::ZERO, Fix::ONE);
-            let (left, right) = (Fix::from_num(left_height), Fix::from_num(right_height));
-            let slope_height = left + (right - left) * frac;
             let tile_top_y = Fix::saturating_from_num(tile_y).saturating_mul(tile_size);
-            let surface_y = tile_top_y + tile_size - slope_height;
-            if at(distance).y >= surface_y {
+            let (left, right) = (Fix::from_num(left_height), Fix::from_num(right_height));
+            // Slope height interpolated at a ray position within the tile
+            let surface_at = |x: Fix| {
+                let frac = (x - tile_left)
+                    .saturating_div(tile_size)
+                    .clamp(Fix::ZERO, Fix::ONE);
+                tile_top_y + tile_size - (left + (right - left) * frac)
+            };
+            // How far below the surface the ray is where it enters the tile
+            // and where it leaves it (or ends).
+            let depth = |t: Fix| at(t).y - surface_at(at(t).x);
+            let leaves = t_max_x.min(t_max_y).min(max_distance);
+            let (depth_in, depth_out) = (depth(distance), depth(leaves));
+            if depth_in >= Fix::ZERO {
                 return Some(RayHit {
-                    point: SimVec2::new(at(distance).x, surface_y),
+                    point: SimVec2::new(at(distance).x, surface_at(at(distance).x)),
                     normal: SimVec2::from_num(0, -1), // Simplified upward normal
+                    distance,
+                    entity: None,
+                    tile_block: Some(block),
+                });
+            }
+            if depth_out >= Fix::ZERO {
+                // Both the ray and the surface are straight, so the depth
+                // changes evenly between the two ends.
+                let raw = |v: Fix| i64::from(v.to_bits());
+                let into = raw(leaves - distance) * -raw(depth_in) / raw(depth_out - depth_in);
+                let distance = distance + Fix::from_bits(into as i32);
+                return Some(RayHit {
+                    point: at(distance),
+                    normal: SimVec2::from_num(0, -1),
                     distance,
                     entity: None,
                     tile_block: Some(block),
@@ -168,7 +192,8 @@ pub fn raycast_tiles(
         }
 
         // Advance to next tile
-        if t_max_x < t_max_y {
+        crossed_x = t_max_x < t_max_y;
+        if crossed_x {
             distance = t_max_x;
             t_max_x = t_max_x.saturating_add(t_delta_x);
             tile_x += step_x;
@@ -564,5 +589,55 @@ mod tests {
         )
         .expect("hit");
         assert_eq!(hit.entity, Some(EntityId::from_raw(2, 0)));
+    }
+
+    #[test]
+    fn the_normal_belongs_to_the_edge_the_ray_crossed() {
+        // Shallow ray to the right that enters tile (1, 0) through its left
+        // edge and would leave it again through the bottom edge.
+        let grid = TestGrid {
+            width: 10,
+            height: 10,
+            solid: vec![(1, 0)],
+        };
+        let hit = raycast_tiles(v(15, 14), v(1, 1), f(100), &grid, f(16)).unwrap();
+        assert_eq!(hit.normal, v(-1, 0));
+        assert_eq!(hit.point.x.round(), f(16));
+    }
+
+    /// One slope tile at (0, 0), rising to the right, over solid ground.
+    struct SlopeGrid;
+    impl TileQuery for SlopeGrid {
+        fn tile_at(&self, _x: i32, y: i32) -> TileBlock {
+            match y {
+                i32::MIN..=-1 => TileBlock::Empty,
+                0 => TileBlock::Slope {
+                    left_height: 0,
+                    right_height: 16,
+                },
+                _ => TileBlock::Solid,
+            }
+        }
+    }
+
+    #[test]
+    fn a_ray_from_above_stops_on_a_slope() {
+        let hit = raycast_tiles(v(8, -10), v(0, 1), f(100), &SlopeGrid, f(16)).unwrap();
+        assert!(matches!(hit.tile_block, Some(TileBlock::Slope { .. })));
+        assert_eq!(hit.point, v(8, 8));
+        assert_eq!(hit.distance, f(18));
+    }
+
+    #[test]
+    fn a_ray_along_a_slope_stops_where_it_meets_the_surface() {
+        // At height 10 from the top the surface is reached at x = 6.
+        let hit = raycast_tiles(v(1, 10), v(1, 0), f(100), &SlopeGrid, f(16)).unwrap();
+        assert_eq!(hit.point, v(6, 10));
+        assert_eq!(hit.distance, f(5));
+    }
+
+    #[test]
+    fn a_ray_that_ends_above_the_slope_misses_it() {
+        assert!(raycast_tiles(v(8, -10), v(0, 1), f(15), &SlopeGrid, f(16)).is_none());
     }
 }
