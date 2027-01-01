@@ -273,14 +273,17 @@ impl PlatformerController {
         if input.on_ground && !self.was_grounded {
             events.push(PlatformerEvent::Landed);
             self.jumps_remaining = self.config.max_jumps;
-            if self
+        }
+        // On the ground, not only on landing: a dash that starts and ends on
+        // the ground never lands.
+        if input.on_ground
+            && self
                 .config
                 .dash
                 .as_ref()
                 .is_some_and(|d| d.refresh_on_ground)
-            {
-                self.can_dash = true;
-            }
+        {
+            self.can_dash = true;
         }
         if !input.on_ground && self.was_grounded {
             events.push(PlatformerEvent::LeftGround);
@@ -293,6 +296,13 @@ impl PlatformerController {
             self.coyote_counter -= 1;
         }
         let can_coyote = self.coyote_counter > 0 && !input.on_ground;
+        // The first jump is the one from the ground. Walking off a ledge
+        // gives it up once coyote time is over.
+        if !input.on_ground && !can_coyote {
+            self.jumps_remaining = self
+                .jumps_remaining
+                .min(self.config.max_jumps.saturating_sub(1));
+        }
 
         // --- Jump buffer ---
         if input.jump_pressed {
@@ -347,7 +357,7 @@ impl PlatformerController {
         }
 
         if self.dash_active {
-            self.dash_counter -= 1;
+            self.dash_counter = self.dash_counter.saturating_sub(1);
             if self.dash_counter == 0 {
                 self.dash_active = false;
                 self.velocity_x *= 0.3;
@@ -1052,6 +1062,71 @@ mod tests {
         assert!(
             (x - 50.0).abs() < 1.0,
             "Should stop at last waypoint, got {x}"
+        );
+    }
+
+    #[test]
+    fn a_dash_on_the_ground_can_be_repeated_after_the_cooldown() {
+        let config = PlatformerConfig::default().with_dash(DashConfig {
+            refresh_on_ground: true,
+            ..DashConfig::default()
+        });
+        let wait = config.dash.as_ref().unwrap().cooldown + 10;
+        let mut ctrl = PlatformerController::new(config);
+        let dash = PlatformerInput {
+            dash_pressed: true,
+            ..grounded_input()
+        };
+        ctrl.tick(grounded_input(), 0.5);
+        assert!(
+            ctrl.tick(dash, 0.5)
+                .1
+                .contains(&PlatformerEvent::DashStarted)
+        );
+        for _ in 0..wait {
+            ctrl.tick(grounded_input(), 0.5);
+        }
+        let (_, events) = ctrl.tick(dash, 0.5);
+        assert!(events.contains(&PlatformerEvent::DashStarted), "{events:?}");
+    }
+
+    #[test]
+    fn a_dash_of_zero_ticks_ends_at_once() {
+        let config = PlatformerConfig::default().with_dash(DashConfig {
+            dash_duration: 0,
+            ..DashConfig::default()
+        });
+        let mut ctrl = PlatformerController::new(config);
+        let dash = PlatformerInput {
+            dash_pressed: true,
+            ..grounded_input()
+        };
+        let (_, events) = ctrl.tick(dash, 0.5);
+        assert!(events.contains(&PlatformerEvent::DashEnded));
+        assert!(!ctrl.is_dashing());
+    }
+
+    #[test]
+    fn walking_off_a_ledge_costs_the_ground_jump() {
+        let mut config = PlatformerConfig::default();
+        config.coyote.coyote_ticks = 2;
+        config.max_jumps = 1;
+        let mut ctrl = PlatformerController::new(config);
+        ctrl.tick(grounded_input(), 0.5);
+        for _ in 0..6 {
+            ctrl.tick(default_input(), 0.5);
+        }
+        let (_, events) = ctrl.tick(
+            PlatformerInput {
+                jump_pressed: true,
+                jump_held: true,
+                ..Default::default()
+            },
+            0.5,
+        );
+        assert!(
+            !events.contains(&PlatformerEvent::DoubleJumped),
+            "a single-jump character has no jump in the air"
         );
     }
 }

@@ -168,17 +168,21 @@ impl DynamicTileWorld {
     }
 
     /// Place a tile. Marks the chunk dirty and emits a Placed event.
-    /// Returns the previous tile ID at that position.
+    /// Returns the previous tile ID at that position. Does nothing where no
+    /// chunk is loaded.
     pub fn place_tile(&mut self, layer: TileLayer, x: i32, y: i32, tile_id: u32) -> u32 {
         let map = match layer {
             TileLayer::Foreground => &mut self.foreground,
             TileLayer::Background => &mut self.background,
         };
 
+        let (coord, _, _) = ChunkMap::world_to_chunk(x, y);
+        if map.get_chunk(coord).is_none() {
+            return 0; // Nothing there to write to, so nothing changed
+        }
         let old = map.get_tile(x, y);
         map.set_tile(x, y, tile_id);
 
-        let (coord, _, _) = ChunkMap::world_to_chunk(x, y);
         self.dirty_chunks.insert((layer, coord));
 
         self.events.push(TileEvent::Placed { x, y, tile_id });
@@ -263,11 +267,15 @@ impl DynamicTileWorld {
         std::mem::take(&mut self.events)
     }
 
-    /// Process gravity tiles (sand, gravel falling down).
+    /// Process gravity tiles (sand, gravel falling down). Every tile falls at
+    /// most one row; at the edge of the loaded world it stays.
     /// Returns the number of tiles that moved.
     pub fn step_gravity(&mut self) -> u32 {
         let mut moved = 0u32;
-        let coords: Vec<ChunkCoord> = self.foreground.loaded_chunks().copied().collect();
+        // Bottom chunks first, in a fixed order: a tile that falls into the
+        // chunk below must not be moved again in the same step.
+        let mut coords: Vec<ChunkCoord> = self.foreground.loaded_chunks().copied().collect();
+        coords.sort_by_key(|c| (std::cmp::Reverse(c.cy), c.cx));
 
         for coord in coords {
             // Process bottom-to-top within each chunk so tiles fall correctly.
@@ -288,15 +296,19 @@ impl DynamicTileWorld {
                     }
 
                     // Check tile below.
+                    let (below_chunk, _, _) = ChunkMap::world_to_chunk(wx, wy + 1);
+                    if self.foreground.get_chunk(below_chunk).is_none() {
+                        continue;
+                    }
                     let below = self.foreground.get_tile(wx, wy + 1);
                     if below == 0 {
                         self.foreground.set_tile(wx, wy, 0);
                         self.foreground.set_tile(wx, wy + 1, tile_id);
 
                         let (c1, _, _) = ChunkMap::world_to_chunk(wx, wy);
-                        let (c2, _, _) = ChunkMap::world_to_chunk(wx, wy + 1);
                         self.dirty_chunks.insert((TileLayer::Foreground, c1));
-                        self.dirty_chunks.insert((TileLayer::Foreground, c2));
+                        self.dirty_chunks
+                            .insert((TileLayer::Foreground, below_chunk));
 
                         moved += 1;
                     }
@@ -447,5 +459,41 @@ mod tests {
             .filter(|e| matches!(e, TileEvent::NeighborChanged { .. }))
             .count();
         assert_eq!(neighbor_count, 4);
+    }
+
+    #[test]
+    fn sand_at_the_edge_of_the_loaded_world_stays() {
+        let mut world = setup_world();
+        let bottom = CHUNK_SIZE as i32 - 1;
+        world.foreground.set_tile(3, bottom, 2);
+        assert_eq!(world.step_gravity(), 0);
+        assert_eq!(world.get_tile(TileLayer::Foreground, 3, bottom), 2);
+    }
+
+    #[test]
+    fn a_sand_column_across_chunks_falls_one_tile_per_step() {
+        // Repeated because the order of a HashMap differs between maps.
+        for _ in 0..20 {
+            let mut world = setup_world();
+            for cy in 1..4 {
+                world
+                    .foreground
+                    .load_chunk(Chunk::new(ChunkCoord::new(0, cy)));
+            }
+            let edge = CHUNK_SIZE as i32;
+            world.foreground.set_tile(3, edge - 1, 2);
+            world.foreground.set_tile(3, 3 * edge - 1, 2);
+            assert_eq!(world.step_gravity(), 2);
+            assert_eq!(world.get_tile(TileLayer::Foreground, 3, edge), 2);
+            assert_eq!(world.get_tile(TileLayer::Foreground, 3, 3 * edge), 2);
+        }
+    }
+
+    #[test]
+    fn placing_a_tile_outside_the_loaded_world_reports_nothing() {
+        let mut world = setup_world();
+        world.place_tile(TileLayer::Foreground, 10_000, 5, 1);
+        assert!(world.take_dirty_chunks().is_empty());
+        assert!(world.take_events().is_empty());
     }
 }

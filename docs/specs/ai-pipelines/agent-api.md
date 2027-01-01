@@ -91,7 +91,7 @@ See [Architecture (Two Layers)](#architecture-two-layers) for the separation bet
 Claude Code auto-discovers the MCP servers via config:
 
 ```json
-// ~/.claude/claude_code_config.json
+// ~/.claude.json
 {
   "mcpServers": {
     "amigo": {

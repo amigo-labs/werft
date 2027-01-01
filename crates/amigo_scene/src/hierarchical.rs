@@ -266,36 +266,31 @@ impl HierarchicalSceneManager {
             UpdateMode::Paused => HierarchicalSceneAction::Continue,
         };
 
-        // Update children (overlays). The last child that returns a
-        // non-Continue action wins.
+        // Update children (overlays). An overlay that says Pop is removed
+        // itself (not the parent, not another overlay); of the other
+        // non-Continue actions the last one wins.
         let mut child_action: Option<HierarchicalSceneAction> = None;
-        for child in node.children.iter_mut() {
-            let a = Self::update_node(child);
-            if !matches!(a, HierarchicalSceneAction::Continue) {
-                child_action = Some(a);
-            }
-        }
-
-        // Child overlay actions take priority. If a child overlay says
-        // Pop, we pop that overlay (not the parent). Handle overlay pops
-        // locally.
-        if let Some(action) = child_action {
-            match action {
+        let mut index = 0;
+        while index < node.children.len() {
+            match Self::update_node(&mut node.children[index]) {
                 HierarchicalSceneAction::Pop => {
-                    // Pop the last child overlay.
-                    if let Some(mut child) = node.children.pop() {
-                        Self::exit_node(&mut child);
-                    }
+                    let mut child = node.children.remove(index);
+                    Self::exit_node(&mut child);
                     if node.children.is_empty() {
                         node.config.update_mode = UpdateMode::Active;
                     }
-                    HierarchicalSceneAction::Continue
+                    child_action.get_or_insert(HierarchicalSceneAction::Continue);
                 }
-                other => other,
+                HierarchicalSceneAction::Continue => index += 1,
+                other => {
+                    child_action = Some(other);
+                    index += 1;
+                }
             }
-        } else {
-            self_action
         }
+
+        // Child overlay actions take priority.
+        child_action.unwrap_or(self_action)
     }
 
     /// Recursively draw a node and its children.
@@ -474,5 +469,25 @@ mod tests {
             SceneConfig::default(),
         );
         assert!(node.sub_world.is_none());
+    }
+
+    #[test]
+    fn a_pop_removes_the_overlay_that_asked_for_it() {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let mut mgr = HierarchicalSceneManager::new();
+        mgr.push(Box::new(TestScene::new("game", log.clone())));
+        let mut toast = TestScene::new("toast", log.clone());
+        *toast.next_action.get_mut() = SceneAction::Pop;
+        mgr.push_overlay(Box::new(toast), SceneConfig::default());
+        mgr.push_overlay(
+            Box::new(TestScene::new("menu", log.clone())),
+            SceneConfig::default(),
+        );
+
+        mgr.update();
+
+        assert!(log.borrow().contains(&"toast:exit".to_string()));
+        assert!(!log.borrow().contains(&"menu:exit".to_string()));
+        assert_eq!(mgr.nodes.last().unwrap().children.len(), 1);
     }
 }

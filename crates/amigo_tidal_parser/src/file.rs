@@ -161,23 +161,36 @@ pub fn format_amigo_tidal(comp: &Composition) -> String {
     }
     out.push('\n');
 
+    // `slow` is folded into the cycle length. Voices from a file still carry
+    // their own; a composition built in code may only have the length.
+    let has_slow = comp
+        .stems
+        .iter()
+        .flat_map(|stem| &stem.voices)
+        .flat_map(|voice| &voice.transforms)
+        .any(|t| matches!(t, Transform::Slow(_)));
+
     // Stems.
     for (i, stem) in comp.stems.iter().enumerate() {
         out.push_str(&format!("-- amigo:stem {}\n", stem.name));
         let voice_label = format!("d{}", i + 1);
 
         for voice in &stem.voices {
-            let slow = if comp.cycle_length > 1.0 {
+            let mut chain = if !has_slow && comp.cycle_length > 1.0 {
                 format!(" $ slow {}", comp.cycle_length)
             } else {
                 String::new()
             };
+            for transform in &voice.transforms {
+                chain.push_str(&match transform {
+                    Transform::Slow(n) => format!(" $ slow {n}"),
+                    Transform::Fast(n) => format!(" $ fast {n}"),
+                    Transform::Rev => " $ rev".to_string(),
+                });
+            }
 
-            out.push_str(&format!("{voice_label}{slow} $\n"));
-            out.push_str(&format!(
-                "  n \"{}\"\n",
-                format_pattern(&voice.note_pattern)
-            ));
+            out.push_str(&format!("{voice_label}{chain} $\n"));
+            out.push_str(&format!("  {}\n", format_notes(&voice.note_pattern)));
             if let Some(ref amp) = voice.amp_pattern {
                 out.push_str(&format!("  # amp \"{}\"\n", format_pattern(amp)));
             }
@@ -189,6 +202,18 @@ pub fn format_amigo_tidal(comp: &Composition) -> String {
     }
 
     out
+}
+
+/// The notes of a voice: `n "…"`, or `stack [n "…", n "…"]`. A stack is not
+/// part of the quoted notation, each of its layers is.
+fn format_notes(pattern: &Pattern) -> String {
+    match pattern {
+        Pattern::Stack(layers) => {
+            let layers: Vec<String> = layers.iter().map(format_notes).collect();
+            format!("stack [{}]", layers.join(", "))
+        }
+        _ => format!("n \"{}\"", format_pattern(pattern)),
+    }
 }
 
 fn format_pattern(pattern: &Pattern) -> String {
@@ -370,5 +395,15 @@ d3 $ slow 8 $ n "bd ~ sd ~ bd ~ sd bd"
     fn cycle_length_from_slow_factor() {
         let comp = parse_amigo_tidal(SAMPLE_FILE).unwrap();
         assert!((comp.cycle_length - 8.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn formatting_keeps_transforms_and_stacks() {
+        let text = "-- amigo:meta\n-- name: \"t\"\n-- bpm: 120\n\n\
+            -- amigo:stem lead\nd1 $ slow 4 $ fast 2 $ rev $ n \"c5 d5\"\n\n\
+            -- amigo:stem chords\nd2 $ slow 4 $ stack [n \"c4 e4\", n \"[g4 b4]*2\"]\n";
+        let comp = parse_amigo_tidal(text).unwrap();
+        let again = parse_amigo_tidal(&format_amigo_tidal(&comp)).unwrap();
+        assert_eq!(again, comp);
     }
 }

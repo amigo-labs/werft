@@ -675,6 +675,9 @@ impl BacklogSystem {
 
     /// Add an entry to the backlog, evicting the oldest if at capacity.
     pub fn push(&mut self, entry: BacklogEntry) {
+        if self.max_entries == 0 {
+            return;
+        }
         if self.entries.len() >= self.max_entries {
             self.entries.remove(0);
         }
@@ -1073,5 +1076,17 @@ mod tests {
         assert!(!scene.characters[&SlotPosition::Right].active);
         assert!((scene.characters[&SlotPosition::Left].opacity - 0.6).abs() < f32::EPSILON);
         assert!((scene.characters[&SlotPosition::Center].opacity - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn a_backlog_without_room_stays_empty() {
+        let mut log = BacklogSystem::new(0);
+        log.push(BacklogEntry {
+            speaker: None,
+            text: "gone".into(),
+            emotion: None,
+            choice_made: None,
+        });
+        assert!(log.entries().is_empty());
     }
 }

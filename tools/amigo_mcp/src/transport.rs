@@ -23,14 +23,8 @@ pub fn run_stdio_server(config: &McpServerConfig) -> io::Result<()> {
             continue;
         }
 
-        let response = match serde_json::from_str::<McpRequest>(&line) {
-            Ok(req) => {
-                let addr = api_addr.clone();
-                handle_mcp_request(&req, &|method, params| {
-                    forward_to_api(&addr, method, params)
-                })
-            }
-            Err(e) => McpResponse::error(None, -32700, format!("Parse error: {}", e)),
+        let Some(response) = answer(&line, &api_addr) else {
+            continue;
         };
 
         let mut json = serde_json::to_string(&response).unwrap_or_default();
@@ -40,6 +34,23 @@ pub fn run_stdio_server(config: &McpServerConfig) -> io::Result<()> {
     }
 
     Ok(())
+}
+
+/// The answer to one line from the client, if it gets one: a notification (a
+/// message without an id) is never answered, and a line that cannot be read
+/// is answered with a null id.
+fn answer(line: &str, api_addr: &str) -> Option<McpResponse> {
+    match serde_json::from_str::<McpRequest>(line) {
+        Ok(req) if req.id.is_none() => None,
+        Ok(req) => Some(handle_mcp_request(&req, &|method, params| {
+            forward_to_api(api_addr, method, params)
+        })),
+        Err(e) => Some(McpResponse::error(
+            Some(serde_json::Value::Null),
+            -32700,
+            format!("Parse error: {}", e),
+        )),
+    }
 }
 
 /// Forward a JSON-RPC call to the engine API server via TCP.
@@ -114,5 +125,21 @@ mod tests {
         assert!(result.is_err());
         let err = result.unwrap_err();
         assert!(err.contains("Cannot connect"));
+    }
+
+    #[test]
+    fn notifications_get_no_answer() {
+        let line = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+        assert!(answer(line, "127.0.0.1:1").is_none());
+        let line = r#"{"jsonrpc":"2.0","id":"a","method":"ping"}"#;
+        let answer = answer(line, "127.0.0.1:1").unwrap();
+        assert_eq!(answer.id, Some(serde_json::json!("a")));
+    }
+
+    #[test]
+    fn a_line_that_is_not_json_is_answered_with_a_null_id() {
+        let answer = serde_json::to_value(answer("{oops", "127.0.0.1:1").unwrap()).unwrap();
+        assert_eq!(answer["error"]["code"], -32700);
+        assert_eq!(answer.get("id"), Some(&serde_json::Value::Null));
     }
 }

@@ -48,6 +48,20 @@ impl Default for ApiControl {
     }
 }
 
+impl ApiControl {
+    /// Queue more ticks. Requests add up without overflowing.
+    pub(crate) fn request_ticks(&mut self, ticks: u64) {
+        self.pending_ticks = self.pending_ticks.saturating_add(ticks);
+    }
+
+    /// Take at most `max` of the requested ticks; the rest stays queued.
+    pub(crate) fn take_ticks(&mut self, max: u64) -> u64 {
+        let ticks = self.pending_ticks.min(max);
+        self.pending_ticks -= ticks;
+        ticks
+    }
+}
+
 /// Commands the engine did not handle itself.
 ///
 /// Inserted into `GameContext::resources`, so a game reads them with
@@ -96,18 +110,20 @@ pub fn drain_api_commands(
             "pause" => control.paused = true,
             "unpause" => control.paused = false,
             "tick" => {
-                control.pending_ticks += cmd
-                    .params
-                    .get("count")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(1);
+                control.request_ticks(
+                    cmd.params
+                        .get("count")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(1),
+                );
             }
             "step" => {
-                control.pending_ticks += cmd
-                    .params
-                    .get("ticks")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(1);
+                control.request_ticks(
+                    cmd.params
+                        .get("ticks")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(1),
+                );
             }
             "set_speed" => match cmd.params.get("multiplier").and_then(|v| v.as_f64()) {
                 Some(m) if m > 0.0 && m.is_finite() => control.speed = m as f32,
@@ -390,5 +406,33 @@ pub fn publish_snapshot(shared: &SharedState, ctx: &GameContext, control: &ApiCo
         s.snapshot
             .custom
             .insert("editor".to_string(), session.summary());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_runs_a_big_tick_request_over_several_frames() {
+        use crate::timestep::{MAX_REQUESTED_TICKS_PER_FRAME, tick_budget};
+        let mut control = ApiControl::default();
+        control.request_ticks(100);
+        let mut ran = 0;
+        for _ in 0..10 {
+            let taken = control.take_ticks(MAX_REQUESTED_TICKS_PER_FRAME);
+            ran += tick_budget(0.0, 0.0, 1.0 / 60.0, 1.0, true, taken).forced;
+        }
+        assert_eq!(ran, 100);
+    }
+
+    #[test]
+    fn a_big_tick_request_is_taken_in_rounds() {
+        let mut control = ApiControl::default();
+        control.request_ticks(25);
+        assert_eq!(control.take_ticks(10), 10);
+        assert_eq!(control.take_ticks(10), 10);
+        assert_eq!(control.take_ticks(10), 5);
+        assert_eq!(control.take_ticks(10), 0);
     }
 }

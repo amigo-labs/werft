@@ -324,7 +324,17 @@ impl AchievementTracker {
     }
 
     pub fn load_state(&mut self, data: &AchievementSaveData) {
-        self.progress = data.progress.clone();
+        // Achievements the save does not know were added to the game since;
+        // they start from zero instead of vanishing from the tracker.
+        for (id, p) in self.progress.iter_mut() {
+            if !data.progress.contains_key(id) {
+                p.unlocked = false;
+                p.unlocked_at = None;
+                p.current = 0;
+            }
+        }
+        self.progress
+            .extend(data.progress.iter().map(|(id, p)| (id.clone(), p.clone())));
         self.event_counts = data.event_counts.clone();
         self.flags = data.flags.clone();
         self.stats = data.stats.clone();
@@ -1191,5 +1201,22 @@ mod tests {
             assert_eq!(name, "First Blood");
         });
         assert_eq!(draw_count, 1);
+    }
+
+    #[test]
+    fn an_achievement_added_after_the_save_can_still_be_unlocked() {
+        let mut old = AchievementTracker::new();
+        old.register(kill_achievement());
+        let save = old.save_state();
+
+        // An update of the game brings a second achievement.
+        let mut tracker = AchievementTracker::new();
+        tracker.register(kill_achievement());
+        let mut added = kill_achievement();
+        added.id = "added_later".into();
+        tracker.register(added);
+        tracker.load_state(&save);
+
+        assert!(tracker.progress.contains_key("added_later"));
     }
 }

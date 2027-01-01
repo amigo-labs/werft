@@ -202,7 +202,13 @@ fn eval_pattern_into(
                     return;
                 }
                 let slot_start = start + i as f64 * slot_size;
+                let before = results.len();
                 eval_pattern_into(results, inner, slot_start, slot_size, cycle);
+                // Nothing in one repetition is nothing in all of them. The
+                // event ceiling never ends this loop then: `[]*4000000000`.
+                if results.len() == before {
+                    return;
+                }
             }
         }
         Pattern::SlowDiv(inner, divisor) => {
@@ -408,5 +414,14 @@ mod tests {
         assert_eq!(events.len(), 2);
         assert!((events[0].amplitude - 0.8).abs() < 1e-9);
         assert!((events[1].amplitude - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn repeating_something_empty_ends() {
+        let empty = Pattern::Repeat(Box::new(Pattern::Group(Vec::new())), u32::MAX);
+        let nested = Pattern::Repeat(Box::new(empty), u32::MAX);
+        let start = std::time::Instant::now();
+        assert!(eval_pattern(&nested, 0.0, 1.0, 0).is_empty());
+        assert!(start.elapsed().as_secs() < 5);
     }
 }

@@ -305,7 +305,11 @@ impl FlowField {
                 for &(dx, dy) in &DIRS_8 {
                     let nx = x + dx;
                     let ny = y + dy;
-                    if in_bounds(nx, ny) {
+                    // The same corner rule as for the costs: a diagonal past a
+                    // blocked cell is not a way anyone can take.
+                    let corner_blocked =
+                        dx != 0 && dy != 0 && (!map.is_walkable(nx, y) || !map.is_walkable(x, ny));
+                    if in_bounds(nx, ny) && !corner_blocked {
                         let nc = costs[idx(nx, ny)];
                         if nc < best_cost {
                             best_cost = nc;
@@ -502,5 +506,20 @@ mod tests {
         follower.reset();
         assert_eq!(follower.segment, 0);
         assert!(!follower.finished);
+    }
+
+    #[test]
+    fn flow_field_never_points_through_a_corner() {
+        // Goal at the top right, a wall left of it: the way from (0, 1) is
+        // right, then up. Straight to the goal would cut the wall's corner.
+        struct Corner;
+        impl Walkable for Corner {
+            fn is_walkable(&self, x: i32, y: i32) -> bool {
+                (0..2).contains(&x) && (0..2).contains(&y) && (x, y) != (0, 0)
+            }
+        }
+        let field = FlowField::compute(IVec2::new(1, 0), 2, 2, &Corner);
+        assert_eq!(field.cost_at(0, 1), 20);
+        assert_eq!(field.direction_at(0, 1), (1, 0));
     }
 }

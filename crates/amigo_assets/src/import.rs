@@ -346,11 +346,16 @@ fn convert_ldtk_level(level: &LdtkLevel, default_grid: u32) -> Result<MapDescrip
                     let mut grid = vec![0u32; cell_count as usize];
                     for tile in &li.auto_layer_tiles {
                         if tile.px.len() >= 2 {
-                            let cx = tile.px[0] as u32 / li.grid_size;
-                            let cy = tile.px[1] as u32 / li.grid_size;
-                            let idx = (cy * li.c_wid + cx) as usize;
-                            if idx < grid.len() {
-                                grid[idx] = tile.tile_id + 1; // 0 = empty
+                            // A layer with an offset can have tiles outside
+                            // of its grid; they have no cell here.
+                            let cell = |px: i32, cells: u32| {
+                                let cell = u32::try_from(px).ok()? / li.grid_size;
+                                (cell < cells).then_some(cell as usize)
+                            };
+                            if let (Some(cx), Some(cy)) =
+                                (cell(tile.px[0], li.c_wid), cell(tile.px[1], li.c_hei))
+                            {
+                                grid[cy * li.c_wid as usize + cx] = tile.tile_id.saturating_add(1); // 0 = empty
                             }
                         }
                     }
@@ -387,6 +392,12 @@ fn convert_ldtk_level(level: &LdtkLevel, default_grid: u32) -> Result<MapDescrip
         }
     }
 
+    if grid_size == 0 {
+        return Err(ImportError::InvalidFile(format!(
+            "Level '{}' has a grid size of 0",
+            level.identifier
+        )));
+    }
     let width = level.px_wid / grid_size;
     let height = level.px_hei / grid_size;
 
@@ -509,7 +520,7 @@ fn parse_mml_channel(input: &str) -> Result<(Vec<MmlNote>, u32), ImportError> {
     while i < chars.len() {
         let ch = chars[i];
         match ch {
-            'c' | 'd' | 'e' | 'f' | 'g' | 'a' | 'b' => {
+            'a'..='g' => {
                 let base_note = match ch {
                     'c' => 0,
                     'd' => 2,
@@ -533,9 +544,14 @@ fn parse_mml_channel(input: &str) -> Result<(Vec<MmlNote>, u32), ImportError> {
                 }
 
                 // Check for length number
-                let length = parse_number(&chars, &mut i).unwrap_or(default_length);
+                let length = parse_length(&chars, &mut i)?.unwrap_or(default_length);
 
-                let midi = ((octave + 1) * 12 + base_note + semitone_offset) as u8;
+                let midi = u8::try_from((octave + 1) * 12 + base_note + semitone_offset)
+                    .ok()
+                    .filter(|&midi| midi <= 127)
+                    .ok_or_else(|| {
+                        ImportError::InvalidFile(format!("MML note '{ch}' in octave {octave}"))
+                    })?;
                 let duration = ticks_per_quarter * 4 / length;
 
                 notes.push(MmlNote {
@@ -547,7 +563,7 @@ fn parse_mml_channel(input: &str) -> Result<(Vec<MmlNote>, u32), ImportError> {
             'r' => {
                 // Rest
                 i += 1;
-                let length = parse_number(&chars, &mut i).unwrap_or(default_length);
+                let length = parse_length(&chars, &mut i)?.unwrap_or(default_length);
                 let duration = ticks_per_quarter * 4 / length;
                 notes.push(MmlNote {
                     midi_note: 0,
@@ -558,7 +574,9 @@ fn parse_mml_channel(input: &str) -> Result<(Vec<MmlNote>, u32), ImportError> {
             'o' => {
                 i += 1;
                 if let Some(n) = parse_number(&chars, &mut i) {
-                    octave = n as i32;
+                    octave = i32::try_from(n).ok().filter(|&n| n <= 10).ok_or_else(|| {
+                        ImportError::InvalidFile(format!("MML octave {n} is out of range"))
+                    })?;
                 }
             }
             '>' => {
@@ -571,7 +589,7 @@ fn parse_mml_channel(input: &str) -> Result<(Vec<MmlNote>, u32), ImportError> {
             }
             'l' => {
                 i += 1;
-                if let Some(n) = parse_number(&chars, &mut i) {
+                if let Some(n) = parse_length(&chars, &mut i)? {
                     default_length = n;
                 }
             }
@@ -599,6 +617,14 @@ fn parse_mml_channel(input: &str) -> Result<(Vec<MmlNote>, u32), ImportError> {
     }
 
     Ok((notes, bpm))
+}
+
+/// A note length: the `4` in `c4`, a fraction of a whole note.
+fn parse_length(chars: &[char], i: &mut usize) -> Result<Option<u32>, ImportError> {
+    match parse_number(chars, i) {
+        Some(0) => Err(ImportError::InvalidFile("MML note length 0".into())),
+        length => Ok(length),
+    }
 }
 
 fn parse_number(chars: &[char], i: &mut usize) -> Option<u32> {
@@ -852,5 +878,67 @@ mod tests {
         assert!(result.unwrap_err().to_string().contains("image layers"));
 
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn parse_mml_refuses_lengths_and_octaves_that_do_not_exist() {
+        for mml in [
+            "c0",
+            "r0",
+            "l0 c",
+            "o4000000000 c",
+            "o99 c",
+            "o0 < < c",
+            "t120 o10 b",
+        ] {
+            assert!(parse_mml("bad", mml).is_err(), "{mml}");
+        }
+        // The lowest and highest MIDI notes are still fine.
+        let pattern = parse_mml("edge", "o0 < c o9 g").unwrap();
+        let notes: Vec<u8> = pattern.channels[0]
+            .notes
+            .iter()
+            .map(|n| n.midi_note)
+            .collect();
+        assert_eq!(notes, [0, 127]);
+    }
+
+    fn ldtk(name: &str, grid: u32, layer: &str) -> Result<Vec<MapDescriptor>, ImportError> {
+        let json = format!(
+            r#"{{"defaultGridSize": {grid}, "levels": [{{
+                "identifier": "L", "pxWid": 160, "pxHei": 128, "layerInstances": [{layer}]
+            }}]}}"#
+        );
+        let tmp = std::env::temp_dir().join(format!("{name}_{}.ldtk", std::process::id()));
+        std::fs::write(&tmp, json).unwrap();
+        let maps = import_ldtk(&tmp);
+        let _ = std::fs::remove_file(&tmp);
+        maps
+    }
+
+    #[test]
+    fn ldtk_without_a_grid_size_is_an_error() {
+        assert!(ldtk("ldtk_no_grid", 0, "").is_err());
+        let entities = r#"{"__identifier": "E", "__type": "Entities", "__gridSize": 0,
+            "__cWid": 0, "__cHei": 0, "visible": true}"#;
+        assert!(ldtk("ldtk_no_entity_grid", 16, entities).is_err());
+    }
+
+    #[test]
+    fn ldtk_tiles_outside_the_layer_are_left_out() {
+        // One tile left of the layer, one right of it, one far below.
+        let tiles = r#"{"__identifier": "T", "__type": "AutoLayer", "__gridSize": 16,
+            "__cWid": 10, "__cHei": 8, "visible": true, "autoLayerTiles": [
+                {"t": 6, "px": [16, 0]}, {"t": 1, "px": [-16, 16]},
+                {"t": 2, "px": [160, 16]}, {"t": 3, "px": [0, 2147483647]}]}"#;
+        let maps = ldtk("ldtk_outside", 16, tiles).unwrap();
+        let used: Vec<(usize, u32)> = maps[0].layers[0]
+            .tiles
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|&(_, t)| t != 0)
+            .collect();
+        assert_eq!(used, [(1, 7)]);
     }
 }

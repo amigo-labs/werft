@@ -1015,6 +1015,12 @@ impl ActiveTransition {
     }
 }
 
+/// `time` wrapped into a looping clip. A clip without length stays at its
+/// start: `time % 0.0` is NaN, and a NaN time never recovers.
+fn wrap_time(time: f32, duration: f32) -> f32 {
+    if duration > 0.0 { time % duration } else { 0.0 }
+}
+
 impl AnimStateMachine {
     pub fn new() -> Self {
         Self {
@@ -1131,7 +1137,7 @@ impl AnimStateMachine {
                 && self.current_time >= anim.duration
             {
                 if looping {
-                    self.current_time %= anim.duration;
+                    self.current_time = wrap_time(self.current_time, anim.duration);
                 } else {
                     self.current_time = anim.duration;
                     self.current_finished = true;
@@ -1157,7 +1163,7 @@ impl AnimStateMachine {
                     && trans.to_time >= anim.duration
                     && looping
                 {
-                    trans.to_time %= anim.duration;
+                    trans.to_time = wrap_time(trans.to_time, anim.duration);
                 }
             }
 
@@ -2102,5 +2108,29 @@ mod tests {
         asm.update(0.5, &skel, &lib);
         assert!(!asm.is_transitioning());
         assert_eq!(asm.current_state_name(), "walk");
+    }
+
+    #[test]
+    fn a_looping_clip_without_length_keeps_a_valid_time() {
+        let (skel, mut lib) = make_asm_fixtures();
+        let mut still = lib.get("idle").unwrap().clone();
+        still.name = "still".into();
+        still.duration = 0.0;
+        lib.add(still);
+
+        let mut asm = AnimStateMachine::new();
+        let still = asm.add_state("still", AnimStateOutput::Clip("still".into()), true);
+        let walk = asm.add_state("walk", AnimStateOutput::Clip("walk".into()), true);
+        asm.set_start_state(still);
+        asm.update(0.1, &skel, &lib);
+        assert_eq!(asm.current_time, 0.0);
+
+        // The same while it is being blended to.
+        asm.set_start_state(walk);
+        asm.force_transition(still, 0.15);
+        asm.update(0.1, &skel, &lib);
+        asm.update(0.1, &skel, &lib);
+        assert_eq!(asm.current_state_name(), "still");
+        assert_eq!(asm.current_time, 0.0);
     }
 }

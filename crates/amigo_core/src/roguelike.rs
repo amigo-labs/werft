@@ -1353,10 +1353,10 @@ impl RunManager {
     }
 
     /// Get a seeded sub-RNG for dungeon generation on the current floor.
-    /// Uses `seed ^ floor` so that floor N is always deterministic regardless
+    /// Uses the run's `seed ^ floor` so that floor N is always deterministic regardless
     /// of how many items were rolled on previous floors.
     pub fn floor_rng(&self) -> XorShift64 {
-        self.rng.fork(self.current_floor as u64)
+        XorShift64::new(self.seed).fork(self.current_floor as u64)
     }
 }
 
@@ -1394,11 +1394,18 @@ const META_SAVE_SLOT: u32 = 9999;
 
 impl MetaManager {
     /// Load meta-progression from the save system.
-    /// If no save exists, starts with defaults.
+    /// If no save exists, starts with defaults. A save that cannot be read
+    /// is moved aside to `slot_9999.damaged` first, so that the next
+    /// [`save`](Self::save) does not overwrite the player's only copy.
     pub fn load(save_manager: SaveManager) -> Self {
-        let progression = save_manager
-            .load::<MetaProgression>(META_SAVE_SLOT)
-            .unwrap_or_default();
+        let progression = match save_manager.load::<MetaProgression>(META_SAVE_SLOT) {
+            Ok(progression) => progression,
+            Err(SaveError::SlotNotFound(_)) => MetaProgression::default(),
+            Err(_) => {
+                let _ = save_manager.set_aside(META_SAVE_SLOT);
+                MetaProgression::default()
+            }
+        };
         Self {
             progression,
             save_manager,
@@ -2127,4 +2134,49 @@ mod tests {
     }
 
     // ── DeathMode ──────────────────────────────────────────
+
+    #[test]
+    fn floor_rng_does_not_depend_on_earlier_rolls() {
+        let quiet = RunManager::new(make_run_config());
+        let mut busy = RunManager::new(make_run_config());
+        for _ in 0..5 {
+            busy.rng.next_u64();
+        }
+        assert_eq!(quiet.floor_rng().next_u64(), busy.floor_rng().next_u64());
+    }
+
+    #[test]
+    fn a_damaged_meta_save_is_kept_instead_of_overwritten() {
+        let dir = std::env::temp_dir().join(format!("amigo_meta_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let saves = || {
+            SaveManager::with_base_dir(
+                crate::save::SaveConfig {
+                    max_slots: 1,
+                    autosave_slots: 0,
+                    autosave_interval_secs: 60.0,
+                    app_name: "unused".into(),
+                },
+                &dir,
+            )
+        };
+        let mut meta = MetaManager::load(saves());
+        meta.add_currency("souls", 500);
+        meta.save().unwrap();
+
+        // One flipped byte: the checksum no longer matches.
+        let data = dir.join(format!("slot_{META_SAVE_SLOT}/data.json"));
+        let damaged = std::fs::read_to_string(&data)
+            .unwrap()
+            .replace("500", "501");
+        std::fs::write(&data, &damaged).unwrap();
+
+        let meta = MetaManager::load(saves());
+        assert!(meta.progression.currencies.is_empty());
+        meta.save().unwrap();
+        let kept = dir.join(format!("slot_{META_SAVE_SLOT}.damaged/data.json"));
+        assert_eq!(std::fs::read_to_string(kept).unwrap(), damaged);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
