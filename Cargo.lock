@@ -201,6 +201,7 @@ name = "amigo_cli"
 version = "0.1.0"
 dependencies = [
  "amigo_animation",
+ "amigo_api",
  "amigo_assets",
  "amigo_audio_pipeline",
  "amigo_core",
@@ -342,6 +343,7 @@ dependencies = [
 name = "amigo_mcp"
 version = "0.1.0"
 dependencies = [
+ "amigo_api",
  "serde",
  "serde_json",
 ]

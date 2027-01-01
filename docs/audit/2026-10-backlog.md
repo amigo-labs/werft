@@ -7,7 +7,7 @@ it was reported; re-check the code before fixing, since line numbers drift.
 The findings fixed in the same pass are listed in `CHANGELOG.md` under
 `[Unreleased]` and are omitted here.
 
-Open: 159 (0 critical, 7 high, 74 medium, 78 low).
+Open: 158 (0 critical, 6 high, 74 medium, 78 low).
 
 
 ## Core: ECS, math, save, rewind, tasks, reflection
@@ -157,7 +157,6 @@ Open: 159 (0 critical, 7 high, 74 medium, 78 low).
 
 | ID | Severity | Finding | Location |
 |---|---|---|---|
-| eng-2 | high | Unauthenticated API tolerates non-JSON lines -> any web page can drive it (cross-protocol) and write arbitrary files *(partly fixed: path confinement and connection close done; session token still open)* | `crates/amigo_api/src/server.rs:244-253` |
 | eng-4 | medium | `init_logging()` panics if any global tracing subscriber already exists; bad AMIGO_LOG silently ignored | `crates/amigo_debug/src/lib.rs:387-404` |
 | eng-5 | medium | Headless tick is a different (hand-copied) tick: no Plugin::update, no ui.begin(), no font, real audio device | `crates/amigo_engine/src/engine.rs:326-351` |
 | eng-7 | medium | UDP server: slots never expire and any source can claim them; client accepts packets from any address | `crates/amigo_net/src/udp.rs:20-23` |

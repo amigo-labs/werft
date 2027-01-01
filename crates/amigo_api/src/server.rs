@@ -1,7 +1,8 @@
 use crate::handler::{SharedState, handle_request};
-use crate::{INVALID_REQUEST, PARSE_ERROR, RpcRequest, RpcResponse};
+use crate::{INVALID_REQUEST, PARSE_ERROR, RpcRequest, RpcResponse, UNAUTHORIZED, token};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -75,11 +76,43 @@ pub struct ApiServer {
     thread: Option<thread::JoinHandle<()>>,
     /// Handles of the per-connection threads, so `stop` can wait for them.
     clients: Arc<Mutex<Vec<thread::JoinHandle<()>>>>,
+    token: Arc<str>,
+    /// The file the token was written to, deleted again by `stop`.
+    token_file: Option<PathBuf>,
 }
 
 impl ApiServer {
     /// Start the API server on the given port with the given shared state.
+    ///
+    /// Clients have to send the session token: the one in `AMIGO_API_TOKEN`,
+    /// or a random one that is written to [`token::path`] for them.
     pub fn start(port: u16, state: SharedState) -> std::io::Result<Self> {
+        if let Some(token) = token::from_env() {
+            return Self::start_with_token(port, state, token);
+        }
+        let token = token::generate();
+        let mut server = Self::start_with_token(port, state, token.clone())?;
+        // After binding, so a second engine that finds the port taken does not
+        // replace the token of the first.
+        let path = token::path(server.port).ok_or_else(|| {
+            std::io::Error::other(format!(
+                "no home folder to keep the API token in; set {}",
+                token::TOKEN_ENV
+            ))
+        })?;
+        token::write(&path, &token)?;
+        info!("API token written to {}", path.display());
+        server.token_file = Some(path);
+        Ok(server)
+    }
+
+    /// Like [`start`](Self::start), with a token the caller chose and passes on
+    /// to its clients itself. Nothing is written to disk.
+    pub fn start_with_token(
+        port: u16,
+        state: SharedState,
+        token: impl Into<Arc<str>>,
+    ) -> std::io::Result<Self> {
         let addr = format!("127.0.0.1:{}", port);
         let listener = TcpListener::bind(&addr)?;
         // Resolve the real port before spawning, so callers that passed 0 can
@@ -92,9 +125,11 @@ impl ApiServer {
         let running_clone = running.clone();
         let clients = Arc::new(Mutex::new(Vec::new()));
         let clients_clone = clients.clone();
+        let token: Arc<str> = token.into();
+        let token_clone = token.clone();
 
         let thread = thread::spawn(move || {
-            run_server(listener, state, running_clone, clients_clone);
+            run_server(listener, state, running_clone, clients_clone, token_clone);
         });
 
         Ok(Self {
@@ -102,6 +137,8 @@ impl ApiServer {
             running,
             thread: Some(thread),
             clients,
+            token,
+            token_file: None,
         })
     }
 
@@ -118,6 +155,9 @@ impl ApiServer {
         let handles: Vec<_> = std::mem::take(&mut *crate::lock_or_recover(&self.clients));
         for handle in handles {
             let _ = handle.join();
+        }
+        if let Some(path) = self.token_file.take() {
+            token::remove(&path, &self.token);
         }
     }
 
@@ -137,6 +177,7 @@ fn run_server(
     state: SharedState,
     running: Arc<AtomicBool>,
     clients: Arc<Mutex<Vec<thread::JoinHandle<()>>>>,
+    token: Arc<str>,
 ) {
     let active = Arc::new(AtomicUsize::new(0));
 
@@ -155,9 +196,10 @@ fn run_server(
                 let state = state.clone();
                 let running = running.clone();
                 let active = active.clone();
+                let token = token.clone();
                 active.fetch_add(1, Ordering::Relaxed);
                 let handle = thread::spawn(move || {
-                    handle_client(stream, state, running);
+                    handle_client(stream, state, running, &token);
                     active.fetch_sub(1, Ordering::Relaxed);
                 });
                 // Keep the handle so `stop` can join it, and reap finished
@@ -177,7 +219,7 @@ fn run_server(
     }
 }
 
-fn handle_client(stream: TcpStream, state: SharedState, running: Arc<AtomicBool>) {
+fn handle_client(stream: TcpStream, state: SharedState, running: Arc<AtomicBool>, token: &str) {
     let peer = stream.peer_addr().ok();
     if let Err(e) = stream.set_nonblocking(false) {
         warn!("Failed to set blocking mode: {}", e);
@@ -204,6 +246,8 @@ fn handle_client(stream: TcpStream, state: SharedState, running: Arc<AtomicBool>
     // `None` means the connection is idle between requests, which is allowed to
     // last indefinitely.
     let mut request_started: Option<std::time::Instant> = None;
+    // One request with the token is enough for the connection.
+    let mut authorized = false;
 
     while running.load(Ordering::Relaxed) {
         // Budget each read so `line` can exceed the cap by at most one byte,
@@ -277,6 +321,17 @@ fn handle_client(stream: TcpStream, state: SharedState, running: Arc<AtomicBool>
                 break;
             }
         };
+        authorized |= value["token"]
+            .as_str()
+            .is_some_and(|given| token::matches(token, given));
+        if !authorized {
+            warn!("API client {peer:?} sent no valid token; closing the connection");
+            let message = "Unauthorized: missing or wrong API token";
+            let id = value["id"].as_u64();
+            write_response(&mut writer, &RpcResponse::error(id, UNAUTHORIZED, message));
+            close_gracefully(&mut writer);
+            break;
+        }
         let response = match serde_json::from_value::<RpcRequest>(value) {
             Ok(req) => handle_request(&req, &state),
             Err(e) => RpcResponse::error(None, INVALID_REQUEST, format!("Invalid request: {}", e)),
@@ -305,6 +360,8 @@ mod tests {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpStream;
 
+    const TOKEN: &str = "secret";
+
     /// Connect, exchange one request/response, and return the reader so callers
     /// can keep talking on the same connection.
     fn connect(port: u16) -> TcpStream {
@@ -328,13 +385,13 @@ mod tests {
     #[test]
     fn ephemeral_port_is_reported() {
         let state = new_shared_state();
-        let mut server = ApiServer::start(0, state).unwrap();
+        let mut server = ApiServer::start_with_token(0, state, TOKEN).unwrap();
         assert_ne!(server.port, 0, "bound port should be resolved, not 0");
 
         let mut stream = connect(server.port);
         let resp = round_trip(
             &mut stream,
-            r#"{"jsonrpc":"2.0","id":1,"method":"engine.status","params":null}"#,
+            r#"{"token":"secret","jsonrpc":"2.0","id":1,"method":"engine.status","params":null}"#,
         );
         assert!(resp.error.is_none());
 
@@ -346,12 +403,12 @@ mod tests {
         let state = new_shared_state();
         crate::lock_or_recover(&state).snapshot.tick = 99;
 
-        let mut server = ApiServer::start(0, state).unwrap();
+        let mut server = ApiServer::start_with_token(0, state, TOKEN).unwrap();
         let mut stream = connect(server.port);
 
         let resp = round_trip(
             &mut stream,
-            r#"{"jsonrpc":"2.0","id":1,"method":"engine.status","params":null}"#,
+            r#"{"token":"secret","jsonrpc":"2.0","id":1,"method":"engine.status","params":null}"#,
         );
         assert!(resp.error.is_none(), "unexpected error: {:?}", resp.error);
         assert_eq!(
@@ -367,7 +424,7 @@ mod tests {
     #[test]
     fn server_start_stop() {
         let state = new_shared_state();
-        let mut server = ApiServer::start(0, state).unwrap();
+        let mut server = ApiServer::start_with_token(0, state, TOKEN).unwrap();
         assert!(server.is_running());
         server.stop();
         assert!(!server.is_running());
@@ -379,14 +436,14 @@ mod tests {
     #[test]
     fn a_non_json_line_closes_the_connection() {
         let state = new_shared_state();
-        let mut server = ApiServer::start(0, state).unwrap();
+        let mut server = ApiServer::start_with_token(0, state, TOKEN).unwrap();
         let mut stream = connect(server.port);
 
         let resp = round_trip(&mut stream, "POST / HTTP/1.1");
         assert_eq!(resp.error.expect("parse error").code, PARSE_ERROR);
 
         let _ = stream.write_all(
-            b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"engine.status\",\"params\":null}\n",
+            b"{\"token\":\"secret\",\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"engine.status\",\"params\":null}\n",
         );
         let mut rest = String::new();
         let mut reader = BufReader::new(&stream);
@@ -399,27 +456,79 @@ mod tests {
         server.stop();
     }
 
+    /// Without the session token nothing is executed and the connection ends, so
+    /// a web page that gets a JSON line through still cannot drive the engine.
+    #[test]
+    fn a_request_without_the_token_is_refused() {
+        for token in ["", r#""token":"wrong","#, r#""token":7,"#] {
+            let state = new_shared_state();
+            let mut server = ApiServer::start_with_token(0, state.clone(), TOKEN).unwrap();
+            let mut stream = connect(server.port);
+
+            let quit = format!(r#"{{{token}"jsonrpc":"2.0","id":5,"method":"engine.quit"}}"#);
+            let resp = round_trip(&mut stream, &quit);
+            assert_eq!(resp.id, Some(5));
+            assert_eq!(resp.error.expect("refused").code, UNAUTHORIZED);
+            assert!(crate::lock_or_recover(&state).drain_commands().is_empty());
+
+            let mut rest = String::new();
+            let read = BufReader::new(&stream).read_line(&mut rest).unwrap_or(0);
+            assert_eq!(read, 0, "connection must be closed: {rest:?}");
+            server.stop();
+        }
+    }
+
+    #[test]
+    fn the_token_is_needed_once_per_connection() {
+        let mut server = ApiServer::start_with_token(0, new_shared_state(), TOKEN).unwrap();
+        let mut stream = connect(server.port);
+        for request in [
+            r#"{"token":"secret","jsonrpc":"2.0","id":1,"method":"engine.status"}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"engine.status"}"#,
+        ] {
+            assert!(round_trip(&mut stream, request).error.is_none());
+        }
+        server.stop();
+    }
+
+    /// What `start` does on top: a client finds the token by the port alone,
+    /// and it is gone once the server is.
+    #[test]
+    fn a_client_finds_the_token_of_a_running_server() {
+        let mut server = ApiServer::start(0, new_shared_state()).unwrap();
+        let token = token::find(server.port).expect("token for the port");
+        let request =
+            format!(r#"{{"token":"{token}","jsonrpc":"2.0","id":1,"method":"engine.status"}}"#);
+        let resp = round_trip(&mut connect(server.port), &request);
+        assert!(resp.error.is_none(), "{:?}", resp.error);
+
+        server.stop();
+        if token::from_env().is_none() {
+            assert!(!token::path(server.port).unwrap().exists());
+        }
+    }
+
     /// JSON that is not a valid request, and unknown methods, produce error
     /// responses, and the connection stays usable afterwards.
     #[test]
     fn invalid_requests_do_not_kill_the_connection() {
         let state = new_shared_state();
-        let mut server = ApiServer::start(0, state).unwrap();
+        let mut server = ApiServer::start_with_token(0, state, TOKEN).unwrap();
         let mut stream = connect(server.port);
 
-        let resp = round_trip(&mut stream, r#"{"not":"a request"}"#);
+        let resp = round_trip(&mut stream, r#"{"token":"secret","not":"a request"}"#);
         assert_eq!(resp.error.expect("invalid request").code, INVALID_REQUEST);
 
         let resp = round_trip(
             &mut stream,
-            r#"{"jsonrpc":"2.0","id":2,"method":"no.such.method","params":null}"#,
+            r#"{"token":"secret","jsonrpc":"2.0","id":2,"method":"no.such.method","params":null}"#,
         );
         assert!(resp.error.is_some(), "unknown method should error");
 
         // Still alive after both.
         let resp = round_trip(
             &mut stream,
-            r#"{"jsonrpc":"2.0","id":3,"method":"engine.status","params":null}"#,
+            r#"{"token":"secret","jsonrpc":"2.0","id":3,"method":"engine.status","params":null}"#,
         );
         assert!(
             resp.error.is_none(),
@@ -434,7 +543,7 @@ mod tests {
     #[test]
     fn oversized_request_is_rejected() {
         let state = new_shared_state();
-        let mut server = ApiServer::start(0, state).unwrap();
+        let mut server = ApiServer::start_with_token(0, state, TOKEN).unwrap();
         let mut stream = connect(server.port);
 
         // Write more than the cap, with no newline anywhere.
@@ -470,7 +579,7 @@ mod tests {
     #[test]
     fn oversized_request_split_across_read_timeouts_is_rejected() {
         let state = new_shared_state();
-        let mut server = ApiServer::start(0, state).unwrap();
+        let mut server = ApiServer::start_with_token(0, state, TOKEN).unwrap();
         let mut stream = connect(server.port);
 
         // Each pause is longer than the server's 1s read timeout, so every
@@ -506,11 +615,11 @@ mod tests {
         let state = new_shared_state();
         crate::lock_or_recover(&state).snapshot.tick = 7;
 
-        let mut server = ApiServer::start(0, state).unwrap();
+        let mut server = ApiServer::start_with_token(0, state, TOKEN).unwrap();
         let mut stream = connect(server.port);
 
         stream
-            .write_all(br#"{"jsonrpc":"2.0","id":1,"method":"engine."#)
+            .write_all(br#"{"token":"secret","jsonrpc":"2.0","id":1,"method":"engine."#)
             .unwrap();
         stream.flush().unwrap();
         // Force the server's read to time out mid-request.

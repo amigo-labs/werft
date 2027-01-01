@@ -68,7 +68,7 @@ bindings = "input.ron"   # optional; this is the default
 hot_reload = true
 debug_overlay = true
 api_server = false
-api_port = 9999
+api_port = 9999                      # clients need the session token, see agent-api.md "Security"
 # seed = 42                          # fixed seed for ctx.rng; default: from the clock
 ```
 

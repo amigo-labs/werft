@@ -31,7 +31,7 @@ See [Architecture (Two Layers)](#architecture-two-layers) for the separation bet
 
 ## Open Questions
 
-- Authentication for non-localhost access
+- Access from other machines (the server binds to localhost only)
 - Rate limiting for event streaming
 - MCP protocol version compatibility guarantees
 
@@ -206,7 +206,7 @@ amigo run --api --headless --level dune_01  # headless with specific level
 
 ## Underlying Protocol: JSON-RPC 2.0 over Unix Socket or TCP
 
-The MCP tools above map 1:1 to JSON-RPC commands below. The MCP server (`amigo_mcp`) translates between them. Direct JSON-RPC access is available for non-MCP clients (scripts, CI/CD, custom tools).
+The MCP tools above map 1:1 to JSON-RPC commands below. The examples leave out the session token every connection needs, see [Security](#security). The MCP server (`amigo_mcp`) translates between them. Direct JSON-RPC access is available for non-MCP clients (scripts, CI/CD, custom tools).
 
 Request/response pattern with optional event streaming.
 
@@ -547,4 +547,16 @@ Claude Code calls MCP tools natively:
 
 ## Security
 
-The API server only binds to localhost by default. No remote access unless explicitly configured. In headless mode, no window exists so no visual information leaks. The API validates all commands before executing.
+The API server binds to localhost only. Every web page open in a browser on the same machine can reach that port too, and so can other users of the machine, so a connection also needs the **session token**:
+
+- The engine makes a random token at each start and writes it to `api-<port>.token`, readable by the user only, in `~/.cache/amigo/` (Windows: `%LOCALAPPDATA%\amigo\`). The file is deleted when the engine stops.
+- A request carries it as `"token"` next to `"method"`. One request with the token is enough for the rest of the connection.
+- A request without it gets the error `-32001` and the connection is closed. Nothing is executed.
+- `amigo mcp-server` and `amigo dev` read the file by themselves. `AMIGO_API_TOKEN` in the environment of engine and client replaces the file, for scripts and containers.
+
+```bash
+TOKEN=$(cat ~/.cache/amigo/api-9999.token)
+echo "{\"jsonrpc\":\"2.0\",\"id\":1,\"token\":\"$TOKEN\",\"method\":\"engine.status\"}" | nc -q 1 127.0.0.1 9999
+```
+
+A line that is not JSON also closes the connection. In headless mode, no window exists so no visual information leaks. The API validates all commands before executing.

@@ -49,6 +49,9 @@ done
 
 mkdir -p "$OUT_DIR"
 
+# The engine answers only requests that carry this token.
+export AMIGO_API_TOKEN="${AMIGO_API_TOKEN:-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')}"
+
 cleanup() {
     if [[ -n "$ENGINE_PID" ]] && kill -0 "$ENGINE_PID" 2>/dev/null; then
         echo "Stopping engine (PID $ENGINE_PID)..."
@@ -63,7 +66,7 @@ rpc() {
     local method="$1"
     local params="${2:-null}"
     local id="${3:-1}"
-    local req="{\"jsonrpc\":\"2.0\",\"id\":${id},\"method\":\"${method}\",\"params\":${params}}"
+    local req="{\"jsonrpc\":\"2.0\",\"id\":${id},\"token\":\"${AMIGO_API_TOKEN}\",\"method\":\"${method}\",\"params\":${params}}"
     echo "$req" | nc -q 1 127.0.0.1 "$PORT" 2>/dev/null || \
     echo "$req" | nc -w 1 127.0.0.1 "$PORT" 2>/dev/null
 }
