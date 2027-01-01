@@ -6,6 +6,15 @@ Notable changes per release. Format loosely follows
 
 ## [Unreleased]
 
+### Security — API server
+
+- The API server (`amigo run --api`, headless mode) answers only connections
+  that send its session token; before, every web page and every local user
+  could drive the engine. `amigo mcp-server`, `amigo dev` and
+  `scripts/screenshots.sh` send it by themselves. **Scripts of your own** read
+  it from `~/.cache/amigo/api-<port>.token` (Windows:
+  `%LOCALAPPDATA%\amigo\`) or set `AMIGO_API_TOKEN` for both sides.
+
 ### Fixed — saves, game types, editor tools (audit follow-up)
 
 - **Saves:** after a restart the autosave rotation goes on with the free or

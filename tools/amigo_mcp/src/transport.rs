@@ -73,12 +73,17 @@ fn forward_to_api(
         .set_read_timeout(Some(std::time::Duration::from_secs(10)))
         .map_err(|e| format!("Set timeout: {}", e))?;
 
-    let request = serde_json::json!({
+    let mut request = serde_json::json!({
         "jsonrpc": "2.0",
         "id": 1,
         "method": method,
         "params": params,
     });
+    // Looked up for every call: an engine that was restarted has a new token.
+    let port = stream.peer_addr().map_err(|e| e.to_string())?.port();
+    if let Some(token) = amigo_api::token::find(port) {
+        request["token"] = token.into();
+    }
 
     let mut req_json = serde_json::to_string(&request).map_err(|e| e.to_string())?;
     req_json.push('\n');
@@ -125,6 +130,17 @@ mod tests {
         assert!(result.is_err());
         let err = result.unwrap_err();
         assert!(err.contains("Cannot connect"));
+    }
+
+    /// The bridge finds the token of the running engine by the port alone.
+    #[test]
+    fn forward_to_api_sends_the_session_token() {
+        let state = amigo_api::handler::new_shared_state();
+        let mut server = amigo_api::server::ApiServer::start(0, state).unwrap();
+        let addr = format!("127.0.0.1:{}", server.port);
+        let status = forward_to_api(&addr, "engine.status", serde_json::json!({}));
+        assert!(status.is_ok(), "{status:?}");
+        server.stop();
     }
 
     #[test]

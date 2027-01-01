@@ -1668,9 +1668,12 @@ fn build_and_launch(api_port: u16) -> Result<std::process::Child, String> {
 
 /// Send a JSON-RPC request to the engine API.
 fn send_api_request(port: u16, method: &str, params: &str) -> Result<String, String> {
+    let token = amigo_api::token::find(port).unwrap_or_default();
     let body = format!(
-        r#"{{"jsonrpc":"2.0","id":1,"method":"{}","params":{}}}"#,
-        method, params
+        r#"{{"jsonrpc":"2.0","id":1,"token":{},"method":"{}","params":{}}}"#,
+        serde_json::Value::from(token),
+        method,
+        params
     );
     let addr = format!("127.0.0.1:{port}");
     let mut stream =
@@ -1694,7 +1697,15 @@ fn send_api_request(port: u16, method: &str, params: &str) -> Result<String, Str
     let n = stream
         .read(&mut buf)
         .map_err(|e| format!("read failed: {e}"))?;
-    Ok(String::from_utf8_lossy(&buf[..n]).to_string())
+    let response = String::from_utf8_lossy(&buf[..n]).to_string();
+    // A refused request is not a snapshot that was written.
+    let error = serde_json::from_str::<serde_json::Value>(&response)
+        .ok()
+        .and_then(|r| Some(r.get("error")?["message"].as_str()?.to_string()));
+    match error {
+        Some(message) => Err(message),
+        None => Ok(response),
+    }
 }
 
 // ---------------------------------------------------------------------------

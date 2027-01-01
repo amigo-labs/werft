@@ -1,6 +1,7 @@
 pub mod handler;
 pub mod metrics;
 pub mod server;
+pub mod token;
 pub mod websocket;
 
 use serde::{Deserialize, Serialize};
@@ -83,3 +84,5 @@ pub const INVALID_REQUEST: i32 = -32600;
 pub const METHOD_NOT_FOUND: i32 = -32601;
 pub const INVALID_PARAMS: i32 = -32602;
 pub const INTERNAL_ERROR: i32 = -32603;
+/// Server-defined: the request came without the session token ([`token`]).
+pub const UNAUTHORIZED: i32 = -32001;
