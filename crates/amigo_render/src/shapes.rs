@@ -102,7 +102,7 @@ impl ConvexShape {
             let len = (dx * dx + dy * dy).sqrt();
             // y points down: for positive area (clockwise on screen), the
             // outside is to the left of the direction of travel.
-            (len > 1e-6).then(|| [sign * dy / len, -sign * dx / len])
+            (len > 1e-6).then_some([sign * dy / len, -sign * dx / len])
         };
         let clear = |color: Color| Color { a: 0.0, ..color };
         let offset = |q: [f32; 2], m: [f32; 2]| [q[0] + m[0] * feather, q[1] + m[1] * feather];

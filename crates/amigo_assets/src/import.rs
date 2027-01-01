@@ -520,7 +520,7 @@ fn parse_mml_channel(input: &str) -> Result<(Vec<MmlNote>, u32), ImportError> {
     while i < chars.len() {
         let ch = chars[i];
         match ch {
-            'c' | 'd' | 'e' | 'f' | 'g' | 'a' | 'b' => {
+            'a'..='g' => {
                 let base_note = match ch {
                     'c' => 0,
                     'd' => 2,
