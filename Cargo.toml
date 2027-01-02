@@ -72,7 +72,7 @@ amigo_comfyui = { path = "tools/amigo_comfyui", version = "0.1.0" }
 amigo_mcp = { path = "tools/amigo_mcp", version = "0.1.0" }
 
 # External dependencies
-wgpu = "30"
+wgpu = "31"
 winit = "0.30"
 gilrs = "0.11"
 # kira's default features minus cpal-realtime-dbus, which would link libdbus
@@ -111,7 +111,7 @@ tracy-client = { version = "0.19", default-features = false }
 rayon = "1"
 crossbeam-channel = "0.5"
 # wgpu 30's shader front-end. Used in tests to validate WGSL without a GPU.
-naga = { version = "30", features = ["wgsl-in"] }
+naga = { version = "31", features = ["wgsl-in"] }
 # Proc-macro toolchain for amigo_reflect_derive.
 syn = { version = "3", features = ["full"] }
 quote = "1"
